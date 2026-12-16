@@ -29,8 +29,20 @@ internal class CollieAlerts(private val activity: CollieActivity, private val em
         CollieNotificationDelivery.attach(this)
     }
 
-    private fun channelAllowed() =
-        manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+    private fun blockedChannel() = CollieAlertDeliveryState.blockedChannel { id ->
+        manager.getNotificationChannel(id)?.importance == NotificationManager.IMPORTANCE_NONE
+    }
+
+    private fun openSettings(channel: String?) {
+        val app = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+        val target = if (channel == null) app else Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+            .putExtra(Settings.EXTRA_CHANNEL_ID, channel)
+        runCatching { activity.startActivity(target) }
+            .recoverCatching { activity.startActivity(app) }
+            .onFailure { emit(JSONObject().put("error", "Open Android notification settings for Collie.").toString()) }
+    }
 
     private fun permission() = CollieNotificationDelivery.permission(manager)
 
@@ -86,19 +98,16 @@ internal class CollieAlerts(private val activity: CollieActivity, private val em
         ) {
             preferences.edit().putBoolean("askedForAlerts", true).apply()
             activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PERMISSION_REQUEST)
-        } else if (!manager.areNotificationsEnabled()) {
-            activity.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName))
-        } else if (!channelAllowed()) {
-            activity.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
-                .putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL))
+        } else if (!permission()) {
+            openSettings(null)
         } else status()
     }
 
     fun status() {
         if (!CollieNotificationDelivery.isOwner(this)) return
-        emit(JSONObject().put("permission", permission()).toString())
+        val allowed = permission()
+        val blocked = if (allowed) blockedChannel() else null
+        emit(JSONObject().put("permission", allowed).put("blockedChannel", blocked).toString())
         syncBackgroundConnection()
     }
 
@@ -124,6 +133,7 @@ internal class CollieAlerts(private val activity: CollieActivity, private val em
             "pushResult" -> push.result(command)
             "request" -> request()
             "status" -> status()
+            "channelSettings" -> openSettings(if (permission()) blockedChannel() else null)
             "enabled" -> {
                 enabled = command.getBoolean("value")
                 CollieNotificationDelivery.setEnabled(activity, enabled && available == true)
@@ -145,6 +155,5 @@ internal class CollieAlerts(private val activity: CollieActivity, private val em
 
     companion object {
         const val PERMISSION_REQUEST = 34199
-        private const val CHANNEL = CollieNotificationDelivery.CHANNEL
     }
 }

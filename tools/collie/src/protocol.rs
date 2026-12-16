@@ -93,16 +93,15 @@ pub(crate) async fn connect_socket(
     Ok(socket)
 }
 
-/// Only a burst confined to one known terminal is safe to narrow.
-/// All other events keep the full refresh path. Never queue event payloads.
+// Bound bookkeeping even on control sockets that never consume a catalog.
+const MAX_DIRTY_TERMINALS: usize = 16;
+
+/// Keep only the identities of changed terminals, never event payloads.
 #[derive(Default)]
 pub(crate) enum CatalogEvents {
     #[default]
     Quiet,
-    Terminal {
-        session: String,
-        block: String,
-    },
+    Terminals(Vec<(String, String)>),
     Other,
 }
 
@@ -140,21 +139,28 @@ impl CatalogEvents {
             && terminal["creator_name"] == "com.superlogical.terminal"
             && matches!(
                 terminal["name"].as_str(),
-                Some("title_changed" | "pwd_changed" | "program_status_changed")
+                Some(
+                    "title_changed" | "pwd_changed" | "process_changed" | "program_status_changed"
+                )
             )
             && let Some(id) = session["session_id"].as_str()
             && let Some(key) = terminal["block_id"].as_str()
         {
             match self {
                 Self::Quiet => {
-                    *self = Self::Terminal {
-                        session: id.into(),
-                        block: key.into(),
-                    };
+                    *self = Self::Terminals(vec![(id.into(), key.into())]);
                     return;
                 }
-                Self::Terminal { session, block } if session == id && block == key => return,
-                _ => {}
+                Self::Terminals(dirty) => {
+                    if dirty.iter().any(|(s, b)| s == id && b == key) {
+                        return;
+                    }
+                    if dirty.len() < MAX_DIRTY_TERMINALS {
+                        dirty.push((id.into(), key.into()));
+                        return;
+                    }
+                }
+                Self::Other => return,
             }
         }
         *self = Self::Other;
@@ -184,7 +190,7 @@ impl Control {
             let mut client = Self { socket, next_id: 0, events: EventStream::default(), failure: None, version: String::new(), api_revision: 0, client_id: String::new() };
             client.socket.send(Message::text(json!({
                 "type":"hello", "api_revision":max_revision, "api_min_revision":19,
-                "client":{"kind":"app", "name":"Collie prototype", "version":crate::CLIENT_VERSION, "platform":std::env::consts::OS}
+                "client":{"kind":"app", "name":"Collie", "version":crate::CLIENT_VERSION, "platform":std::env::consts::OS}
             }).to_string())).await?;
             let welcome = client.read().await?;
             let revision = welcome["api_revision"].as_u64().unwrap_or_default();
@@ -217,6 +223,11 @@ impl Control {
                 Some(Err(e)) => return Err(e.into()),
             }
         }
+    }
+
+    #[cfg(all(test, feature = "client"))]
+    pub(crate) fn request_count(&self) -> u64 {
+        self.next_id
     }
 
     pub(crate) fn take_events(&mut self) -> CatalogEvents {
@@ -254,7 +265,9 @@ impl Control {
         requests: Vec<(&str, Value)>,
     ) -> Result<Vec<Result<Value>>> {
         self.ensure_usable()?;
-        const WINDOW: usize = 24;
+        // Keep in-flight reads bounded while fitting a typical catalog pass
+        // into fewer round trips. Wheel batches keep their own 24-event cap.
+        const WINDOW: usize = 64;
         let mut requests = requests.into_iter();
         let mut results = Vec::with_capacity(requests.len());
         while requests.len() > 0 {
@@ -370,7 +383,7 @@ mod tests {
         stream.observe(&json!({"seq":2, "payload":event}));
         assert!(matches!(
             std::mem::take(&mut stream.changes),
-            CatalogEvents::Terminal { .. }
+            CatalogEvents::Terminals(_)
         ));
         // A different terminal may have changed in the missing frame.
         stream.observe(&json!({"seq":4, "payload":event}));
@@ -382,18 +395,34 @@ mod tests {
         stream.observe(&json!({"seq":6, "payload":event}));
         assert!(matches!(
             std::mem::take(&mut stream.changes),
-            CatalogEvents::Terminal { .. }
+            CatalogEvents::Terminals(_)
         ));
         stream.observe(&json!({"payload":event}));
         assert!(matches!(stream.changes, CatalogEvents::Other));
     }
 
     #[test]
-    fn only_known_changes_to_a_single_terminal_can_skip_a_full_read() {
+    fn terminal_bursts_are_deduplicated_and_bounded() {
+        let mut events = CatalogEvents::default();
+        for i in 0..MAX_DIRTY_TERMINALS {
+            for name in [
+                "title_changed",
+                "pwd_changed",
+                "process_changed",
+                "program_status_changed",
+            ] {
+                events.observe(&terminal("a", &i.to_string(), name));
+            }
+        }
+        assert!(matches!(&events, CatalogEvents::Terminals(v) if v.len() == MAX_DIRTY_TERMINALS));
+        events.observe(&terminal("b", "0", "title_changed"));
+        assert!(matches!(events, CatalogEvents::Other));
+    }
+
+    #[test]
+    fn unknown_changes_always_force_a_full_read() {
         let status = terminal("a", "x", "program_status_changed");
         for other in [
-            terminal("a", "y", "title_changed"),
-            terminal("b", "x", "title_changed"),
             terminal("a", "x", "unknown"),
             json!({"type":"session_event","payload":{"event":{"type":"ownership_changed"}}}),
             json!({}),
@@ -402,7 +431,7 @@ mod tests {
             events.observe(&status);
             events.observe(&terminal("a", "x", "pwd_changed"));
             events.observe(&terminal("a", "x", "title_changed"));
-            assert!(matches!(events, CatalogEvents::Terminal { .. }));
+            assert!(matches!(events, CatalogEvents::Terminals(_)));
             events.observe(&other);
             events.observe(&status);
             assert!(matches!(events, CatalogEvents::Other));

@@ -1,4 +1,5 @@
 //! SSH transport for Collie on Android. NetBird supplies network routing.
+pub(crate) mod traffic;
 use crate::protocol::Endpoint;
 use anyhow::{Context, Result, bail, ensure};
 use russh::{
@@ -7,6 +8,7 @@ use russh::{
 };
 use std::{borrow::Cow, sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
+use traffic::Counter;
 
 #[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(
@@ -122,10 +124,16 @@ impl SshConnection {
 }
 
 pub(crate) async fn connect(profile: &SshProfile, identity: &Identity) -> Result<Endpoint> {
-    authenticated(profile, identity).await.map(Endpoint::Ssh)
+    authenticated(profile, identity, &traffic::REX)
+        .await
+        .map(Endpoint::Ssh)
 }
 
-async fn authenticated(profile: &SshProfile, identity: &Identity) -> Result<SshConnection> {
+async fn authenticated(
+    profile: &SshProfile,
+    identity: &Identity,
+    bytes: &'static Counter,
+) -> Result<SshConnection> {
     let host = profile.host.trim();
     let user = profile.user.trim();
     let socket = profile.socket.trim();
@@ -164,9 +172,14 @@ async fn authenticated(profile: &SshProfile, identity: &Identity) -> Result<SshC
         ..client::Config::default()
     });
     tokio::time::timeout(Duration::from_secs(10), async {
-        let mut handle = client::connect(
+        let socket_stream = tokio::net::TcpStream::connect((host, profile.port))
+            .await
+            .context("Connect to the SSH server over NetBird")?;
+        // Match russh's TCP setup before handing it the measured stream.
+        let _ = socket_stream.set_nodelay(config.nodelay);
+        let mut handle = client::connect_stream(
             config,
-            (host, profile.port),
+            traffic::Measured(socket_stream, bytes),
             HostKey(sha256.to_string()),
         )
         .await
@@ -225,6 +238,33 @@ pub(crate) struct HqForward {
 #[cfg(any(target_os = "android", test))]
 impl HqForward {
     pub fn start(profile: SshProfile, identity: Identity, port: u16) -> Result<Self> {
+        Self::start_with_idle(
+            profile,
+            identity,
+            port,
+            Duration::from_secs(45),
+            &traffic::HQ,
+        )
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn updates(profile: SshProfile, identity: Identity) -> Result<Self> {
+        Self::start_with_idle(
+            profile,
+            identity,
+            18766,
+            Duration::from_secs(45),
+            &traffic::UPDATES,
+        )
+    }
+
+    fn start_with_idle(
+        profile: SshProfile,
+        identity: Identity,
+        port: u16,
+        idle: Duration,
+        bytes: &'static Counter,
+    ) -> Result<Self> {
         let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
         let origin = format!("http://{}", listener.local_addr()?);
@@ -241,7 +281,7 @@ impl HqForward {
                     };
                     tokio::select! {
                         _ = stopped => {}
-                        _ = forward_hq(listener, profile, identity, port) => {}
+                        _ = forward_hq(listener, profile, identity, port, idle, bytes) => {}
                     }
                 });
             })?;
@@ -267,17 +307,30 @@ async fn forward_hq(
     profile: SshProfile,
     identity: Identity,
     port: u16,
+    idle: Duration,
+    bytes: &'static Counter,
 ) {
     let mut channels = tokio::task::JoinSet::new();
     let tunnel = Arc::new(HqTunnel {
         profile,
         identity,
         port,
+        bytes,
         connection: Default::default(),
     });
+    // The listener must survive to keep the same local URL. Release only
+    // the SSH transport once all forwarding tasks (including downloads)
+    // have finished. A completely unused listener has no periodic timer.
+    let mut armed = false;
     loop {
         tokio::select! {
-            _ = channels.join_next(), if !channels.is_empty() => {}
+            _ = channels.join_next(), if !channels.is_empty() => {
+                armed = channels.is_empty();
+            }
+            _ = tokio::time::sleep(idle), if armed && channels.is_empty() => {
+                tunnel.connection.lock().await.ssh = None;
+                armed = false;
+            }
             next = listener.accept(), if channels.len() < 16 => {
                 let Ok((mut local, peer)) = next else {
                     break;
@@ -298,6 +351,7 @@ struct HqTunnel {
     profile: SshProfile,
     identity: Identity,
     port: u16,
+    bytes: &'static Counter,
     connection: tokio::sync::Mutex<HqConnection>,
 }
 
@@ -323,7 +377,9 @@ impl HqTunnel {
         {
             return None;
         }
-        connection.ssh = authenticated(&self.profile, &self.identity).await.ok();
+        connection.ssh = authenticated(&self.profile, &self.identity, self.bytes)
+            .await
+            .ok();
         connection.retry_after = connection
             .ssh
             .is_none()
@@ -463,7 +519,7 @@ mod tests {
                 forwarded: 0,
             };
             tokio::spawn(async move { server.run_on_socket(config, &listener).await });
-            let ssh = authenticated(&profile, &Identity::generate()?).await?;
+            let ssh = authenticated(&profile, &Identity::generate()?, &traffic::REX).await?;
             let channel = ssh
                 .handle
                 .channel_open_direct_tcpip("127.0.0.1", 8765, "127.0.0.1", 1234)
@@ -489,7 +545,7 @@ mod tests {
 
     // Count encrypted bytes on a real socket, not the length of pre-SSH JSON.
     // The same message is also echoed with a peer that only supports "none".
-    async fn traffic(compression: russh::compression::Name) -> Result<usize> {
+    async fn traffic(compression: russh::compression::Name) -> Result<(usize, u64)> {
         use tokio::net::{TcpListener, TcpStream};
         let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -536,12 +592,21 @@ mod tests {
                 } => result,
             }
         });
-        let forward = HqForward::start(profile, Identity::generate()?, 8765)?;
+        // A private meter keeps concurrent integration tests out of the sample.
+        static METER: Counter = Counter::new();
+        let forward = HqForward::start_with_idle(
+            profile,
+            Identity::generate()?,
+            8765,
+            Duration::from_secs(45),
+            &METER,
+        )?;
         let mut stream = TcpStream::connect(forward.origin.trim_start_matches("http://")).await?;
         let records = (0..100)
             .map(|n| format!(r#"{{"id":{n},"state":"running","name":"Terminal {n}","status":"waiting for input"}}"#))
             .collect::<Vec<_>>().join(",");
         let mut echo = vec![0; records.len() + 4];
+        let mut start = 0;
         for i in 0..=10 {
             let message = format!("[{},{}]", i % 2, records);
             stream.write_all(message.as_bytes()).await?;
@@ -549,26 +614,94 @@ mod tests {
             assert_eq!(echo, message.as_bytes());
             if i == 0 {
                 bytes.store(0, Ordering::Relaxed);
+                start = METER.total();
             }
         }
         let received = bytes.load(Ordering::Relaxed);
+        let measured = METER.total() - start;
         proxy.abort();
         service.abort();
-        Ok(received)
+        Ok((received, measured))
     }
 
     #[tokio::test]
     async fn repeated_feed_uses_less_mobile_data_and_round_trips() -> Result<()> {
-        let (plain, compressed) = tokio::time::timeout(Duration::from_secs(10), async {
-            let plain = traffic(russh::compression::NONE).await?;
-            let compressed = traffic(russh::compression::ZLIB_LEGACY).await?;
-            Ok::<_, anyhow::Error>((plain, compressed))
-        })
-        .await??;
+        let ((plain, sent_received), (compressed, saved)) =
+            tokio::time::timeout(Duration::from_secs(10), async {
+                let plain = traffic(russh::compression::NONE).await?;
+                let compressed = traffic(russh::compression::ZLIB_LEGACY).await?;
+                Ok::<_, anyhow::Error>((plain, compressed))
+            })
+            .await??;
         println!(
             "Encrypted downstream bytes, 10 synthetic snapshots: {plain} plain, {compressed} delayed zlib"
         );
         assert!(compressed < plain / 2);
+        assert!(sent_received > plain as u64 && saved > compressed as u64);
+        assert!(saved < sent_received / 2);
+        println!("Measured SSH bytes both directions: {sent_received} plain, {saved} delayed zlib");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn idle_forward_releases_ssh_and_preserves_open_downloads() -> Result<()> {
+        let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+        let profile = SshProfile {
+            host: "127.0.0.1".into(),
+            port: listener.local_addr()?.port(),
+            user: "fixture".into(),
+            socket: "/unused.sock".into(),
+            fingerprint: key.public_key().fingerprint(HashAlg::Sha256).to_string(),
+        };
+        // Skip the fixture's deliberately stalled first connection.
+        let authenticated = Arc::new(AtomicUsize::new(1));
+        let mut server = HqServer {
+            authenticated: authenticated.clone(),
+            first: false,
+            forwarded: 0,
+        };
+        let config = Arc::new(server::Config {
+            keys: vec![key],
+            ..Default::default()
+        });
+        let task = tokio::spawn(async move { server.run_on_socket(config, &listener).await });
+        let idle = Duration::from_millis(100);
+        let forward = HqForward::start_with_idle(
+            profile,
+            Identity::generate()?,
+            18766,
+            idle,
+            &traffic::UPDATES,
+        )?;
+        let origin = forward.origin.trim_start_matches("http://");
+        tokio::time::timeout(Duration::from_secs(8), async {
+            for expected in 2..=3 {
+                let mut stream = tokio::net::TcpStream::connect(origin).await?;
+                for part in [b"part", b"done"] {
+                    stream.write_all(part).await?;
+                    let mut response = [0; 4];
+                    stream.read_exact(&mut response).await?;
+                    assert_eq!(&response, part);
+                    if part == b"part" {
+                        tokio::time::sleep(idle * 2).await;
+                    }
+                }
+                assert_eq!(authenticated.load(Ordering::Relaxed), expected);
+                drop(stream);
+                // Only the listener and the test should retain the counter.
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    while Arc::strong_count(&authenticated) > 2 {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .context("idle SSH client stayed connected")?;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await??;
+        task.abort();
         Ok(())
     }
 

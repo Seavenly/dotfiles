@@ -26,13 +26,14 @@ mod palette;
 pub(crate) mod ime;
 pub(crate) mod link_hover;
 pub(crate) mod links;
+mod recovery;
 mod routes;
 mod scrollbar;
 pub(crate) mod search;
 pub(crate) mod selection;
 pub(crate) mod touch_scroll;
 use grid_rows::RowCache;
-pub(crate) use routes::ReviewVisit;
+pub(crate) use routes::{ReviewVisit, agent_scrollbar_key};
 use routes::Surface;
 pub(crate) use selection::{CopyRequest, DragVisit, poll_copy};
 use selection::{command_drag as selection_drag, copy_command as copy_selection};
@@ -200,6 +201,8 @@ pub(super) fn shared_grid_needs_fit(s: &State) -> bool {
         })
 }
 
+pub(crate) use recovery::{last_screen, remember_screen, transport_ready};
+
 pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
     let padding = if tight {
         1.0
@@ -210,15 +213,16 @@ pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
     };
     let size = font_zoom::size(s, Surface::Command);
     let cells = CellSize::for_font(size);
+    let offline = last_screen(s);
     let mut surface = col()
         .key("terminal")
         .grow(1.0)
         .w_full()
         .min_h(0.0)
         .min_w(0.0)
-        .fill(s.snapshot.frame.as_ref().map_or_else(
+        .fill(s.snapshot.frame.as_ref().or(offline).map_or_else(
             || color(crate::theme::PANEL),
-            |frame| palette::background(frame),
+            palette::background,
         ))
         .padding(padding)
         .focusable(true)
@@ -248,46 +252,8 @@ pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
     if s.today.open {
         surface = surface.focus_return("terminal");
     }
-    // Keep the route to diagnostics in place while automatic retries cycle
-    // between Connecting and Offline. Long transport errors belong in the
-    // scrollable dialog, where they are selectable and can be copied.
-    if !matches!(s.snapshot.connection, Connection::Online(_)) {
-        use crate::ui::{button, controls::Feedback, type_scale};
-        let (title, feedback) = if !crate::connection_ui::active_enabled(s) {
-            ("Disconnected", Feedback::Empty)
-        } else if crate::connection_ui::reconnecting(s) {
-            ("Reconnecting to Rex…", Feedback::Loading)
-        } else if matches!(s.snapshot.connection, Connection::Offline(_)) {
-            ("Connection unavailable", Feedback::Error)
-        } else {
-            ("Connecting to Rex…", Feedback::Loading)
-        };
-        let button_title = "Servers";
-        surface = surface.clip_rounded(0.).child(
-            col()
-                .key("terminal-connection-error")
-                .w_full()
-                .min_h(0.)
-                .grow(1.)
-                .center()
-                .gap(10.)
-                .child(
-                    rune::row().gap(7.).items_center().role("status").label(title)
-                        .child(feedback.mark())
-                        .child(text(title).a11y_hidden().font(type_scale::section())
-                            .color(color(crate::theme::TEXT)).min_w(0.).wrap()),
-                )
-                .child(
-                    button("terminal-connection-details", button_title, |s, tx| {
-                        if !matches!(s.snapshot.connection, Connection::Online(_)) {
-                            crate::connection_ui::open(s, tx);
-                        }
-                    })
-                    .press_on_return()
-                    .focus_ring(1., 0., color(crate::theme::LINK))
-                    .h(if s.compact_layout || cfg!(target_os = "android") { 44. } else { 32. }),
-                ),
-        );
+    if !transport_ready(s) {
+        surface = recovery::view(s, surface, cells, size, offline);
     } else if let Some(frame) = &s.snapshot.frame {
         surface =
             surface.on_magnify(|s, event, tx| font_zoom::magnify(s, Surface::Command, event, tx));
@@ -431,26 +397,6 @@ pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
                     palette::background(frame),
                 )
             }));
-    } else if let Some(error) = &s.snapshot.terminal_error {
-        surface = surface
-            .child(
-                text("Terminal preview disconnected")
-                    .font(crate::ui::font(16.0, 600.0))
-                    .color(color(crate::theme::TEXT)),
-            )
-            .child(
-                text(error)
-                    .font(crate::ui::font(12.0, 450.0))
-                    .color(color(crate::theme::PROSE))
-                    .wrap(),
-            );
-        if let Some(target) = s.snapshot.selected.clone() {
-            surface = surface.child(rune::row().child(crate::ui::primary_button(
-                "retry-terminal-preview",
-                "Retry preview",
-                move |s, tx| s.select(target.clone(), tx),
-            )));
-        }
     } else if s.snapshot.selected.is_none() {
         surface = surface.children(empty_content(s));
     }
@@ -1556,11 +1502,12 @@ pub(crate) fn compact_key(s: &mut State, review: bool, event: KeyEvent, tx: &mut
     }
 }
 
-#[cfg(target_os = "android")]
 pub(crate) fn attach_image(s: &mut State, tx: &mut Tx) {
     if let Some((target, _)) = keyboard_target(s) {
         let visit = routes::RoutedTerminal::Main(TerminalVisit::capture(s, target));
         clipboard_image::pick(s, visit, tx);
+    } else {
+        crate::command_ui::navigation::set_feedback(s, "Wait for the terminal to connect before attaching an image.".into(), tx);
     }
 }
 
@@ -1577,7 +1524,7 @@ pub(super) fn can_input(s: &State) -> bool {
         && !s.review.open
         && s.task_cleanup.is_none()
         && s.archive_retention.is_none()
-        && matches!(s.snapshot.connection, Connection::Online(_))
+        && transport_ready(s)
 }
 
 fn input_target(s: &State) -> Option<Target> {

@@ -2,43 +2,71 @@ package dev.collie.prototype
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.app.PendingIntent
-import android.content.BroadcastReceiver
+import android.app.DownloadManager
 import android.content.Context
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageInfo
-import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.provider.Settings
+import android.os.Environment
+import android.provider.MediaStore
 import android.text.format.Formatter
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
-import android.widget.Toast
 import org.json.JSONObject
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.Proxy
 import java.net.URI
-import java.lang.ref.WeakReference
 
 internal class CollieUpdates(private val activity: Activity) {
     private var active: UpdateProgress? = null
-    private var afterPermission: (() -> Unit)? = null
-
-    fun resume() {
-        CollieUpdateReceiver.resume(activity)
-        val install = afterPermission
-        afterPermission = null
-        if (install != null && activity.packageManager.canRequestPackageInstalls()) install()
+    companion object {
+        const val SAVE_APK = 34198
     }
 
-    fun pause() = CollieUpdateReceiver.pause(activity)
+    private var pendingSave: VerifiedUpdate? = null
+    private val saved by lazy { activity.getSharedPreferences("collie-download", Context.MODE_PRIVATE) }
 
+    // Only inspect the row we created, never enumerate the user's downloads.
+    // A deleted, moved, edited or inaccessible APK is a normal cache miss.
+    private fun savedName(release: CollieRelease): String? {
+        if (Build.VERSION.SDK_INT < 29) return null
+        val key = saved.getString("release", null)
+        if (key != release.savedKey) return null
+        val uri = Uri.parse(saved.getString("uri", null) ?: return null)
+        return try {
+            val name = downloadName(uri) ?: return null
+            activity.contentResolver.openInputStream(uri)?.use { input ->
+                name.takeIf { release.matchesSaved(key, input) }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun downloadName(uri: Uri): String? {
+        val columns = arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH)
+        return activity.contentResolver.query(uri, columns, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst() && cursor.getString(1)?.trimEnd('/') == Environment.DIRECTORY_DOWNLOADS) {
+                cursor.getString(0)?.takeIf { it.endsWith(".apk") && it.none(Char::isISOControl) }
+            } else null
+        }
+    }
+
+    private fun openDownloads(filename: String) {
+        try {
+            activity.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+        } catch (_: Exception) {
+            dialog("Update saved", "Open $filename in Files → Downloads to install.")
+        }
+    }
+
+    // Android can kill this process while the system picker is in front.
+    // Only remove leftovers from earlier launches, never another active copy.
     private fun removeOldDownloads() {
         val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
         activity.cacheDir.listFiles()?.filter {
@@ -47,7 +75,8 @@ internal class CollieUpdates(private val activity: Activity) {
     }
 
     fun destroy() {
-        afterPermission = null
+        pendingSave?.discard()
+        pendingSave = null
         active?.cancel()
         active = null
     }
@@ -57,7 +86,7 @@ internal class CollieUpdates(private val activity: Activity) {
     private val migrating = activity.packageName == LEGACY
 
     fun check(origin: String) {
-        if (afterPermission != null || active?.showing == true) return
+        if (pendingSave != null || active?.showing == true) return
         if (migrating) {
             val pm = activity.packageManager
             val launch = pm.getLaunchIntentForPackage(CURRENT)
@@ -77,10 +106,7 @@ internal class CollieUpdates(private val activity: Activity) {
         run("Checking for updates…", {
             removeOldDownloads()
             val parsed = URI(origin)
-            require(parsed.scheme == "http" && parsed.host == "127.0.0.1" &&
-                parsed.port in 1..65535 && parsed.rawUserInfo == null && parsed.rawPath.isEmpty() &&
-                parsed.rawQuery == null && parsed.rawFragment == null) { "Invalid Collie update connection." }
-            request(parsed, "/collie-android-latest.json") { connection ->
+            val release = request(parsed, "/collie-android-latest.json") { connection ->
                 val raw = ByteArray(8193)
                 var length = 0
                 connection.inputStream.use { input ->
@@ -96,93 +122,133 @@ internal class CollieUpdates(private val activity: Activity) {
                     json.getLong("bytes"), json.getString("sha256"),
                     if (json.has("gzipBytes")) json.getLong("gzipBytes") else null)
             }
-        }) { release ->
             val current = installed()
-            if (migrating && release.eligible(current.packageName, version(current))) {
-                val size = Formatter.formatFileSize(activity, release.downloadBytes)
-                AlertDialog.Builder(activity)
-                    .setTitle("Move to Collie")
-                    .setMessage("Install Collie ($size) alongside Collie Classic. Open Collie to copy your servers, SSH key and preferences. Keep Classic until you’ve checked your connections.")
-                    .setNegativeButton("Cancel", null)
-                    .setPositiveButton("Download and install") { _, _ ->
-                        requestInstall { download(URI(origin), release) }
-                    }.show()
-            } else if (!release.eligible(current.packageName, version(current))) {
+            val eligible = release.eligible(current.packageName, version(current))
+            release to if (eligible) savedName(release) else null
+        }, retryOrigin = origin) { (release, filename) ->
+            val current = installed()
+            if (!release.eligible(current.packageName, version(current))) {
                 dialog("Collie is up to date", "You’re running ${current.versionName}.")
+            } else if (filename != null) {
+                AlertDialog.Builder(activity)
+                    .setTitle("Collie ${release.version} is downloaded")
+                    .setMessage("Verified $filename in Downloads. Tap the file to install.")
+                    .setNegativeButton("Later", null)
+                    .setPositiveButton("Open Downloads") { _, _ -> openDownloads(filename) }
+                    .show()
             } else {
                 val size = Formatter.formatFileSize(activity, release.downloadBytes)
+                val hint = if (migrating) {
+                    "Keep Classic until you’ve checked your connections in the new app."
+                } else {
+                    "You’re running ${current.versionName}."
+                }
+                val next = if (Build.VERSION.SDK_INT >= 29) {
+                    "Downloads will open. Tap Collie-${release.version}.apk to install."
+                } else {
+                    "Choose where to save the APK, then open it in Files."
+                }
                 AlertDialog.Builder(activity)
-                    .setTitle("Collie ${release.version} is available")
-                    .setMessage("You’re running ${current.versionName}. Download $size and open the Android installer for approval?")
+                    .setTitle(if (migrating) "Move to Collie" else "Collie ${release.version} is available")
+                    .setMessage("$hint Download and verify $size? $next")
                     .setNegativeButton("Cancel", null)
-                    .setPositiveButton("Download and install") { _, _ ->
-                        requestInstall { download(URI(origin), release) }
-                    }.show()
+                    .setPositiveButton("Download") { _, _ -> download(URI(origin), release) }
+                    .show()
             }
         }
-    }
-
-    private fun requestInstall(install: () -> Unit) {
-        if (activity.packageManager.canRequestPackageInstalls()) {
-            install()
-            return
-        }
-        AlertDialog.Builder(activity)
-            .setTitle("Allow updates from Collie")
-            .setMessage("Allow this source in Android Settings. Collie will then open the installer for your approval.")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Open Settings") { _, _ ->
-                afterPermission = install
-                try {
-                    activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.fromParts("package", activity.packageName, null)))
-                } catch (_: Exception) {
-                    afterPermission = null
-                    dialog("Couldn’t open settings", "Android couldn’t open its install permission settings.")
-                }
-            }.show()
     }
 
     private fun download(origin: URI, release: CollieRelease) {
-        val message = "Downloading Collie ${release.version}…"
+        val size = Formatter.formatFileSize(activity, release.downloadBytes)
+        val message = "Downloading Collie ${release.version} · $size"
         run(message, { report ->
             val apk = File.createTempFile("collie-update-", ".apk", activity.cacheDir)
             try {
-                request(origin, release.path) { connection ->
-                    if (release.gzipBytes != null) {
-                        require(connection.contentLengthLong == release.downloadBytes) {
-                            "The compressed download size does not match the release."
-                        }
-                    }
-                    connection.inputStream.use { input ->
-                        apk.outputStream().buffered().use { output ->
-                            release.verifyAndCopy(input, output) { copied ->
-                                report(message, (100 * copied / release.bytes).toInt())
-                            }
-                        }
-                    }
+                apk.outputStream().buffered().use { output ->
+                    fun percent(bytes: Long) = (100 * bytes / release.downloadBytes).toInt()
+                    download(origin, release, output,
+                        progress = { report(message, percent(it)) },
+                        resuming = { report("Resuming Collie ${release.version} download…", percent(it)) },
+                    )
                 }
                 report("Verifying update…", null)
                 verifyApk(apk, release)
-                report("Preparing Android installer…", null)
-                prepareInstaller(apk, release)
-            } finally {
+                VerifiedUpdate(apk, release)
+            } catch (error: Throwable) {
                 apk.delete()
+                throw error
             }
-        }, discard = { id ->
-            runCatching { activity.packageManager.packageInstaller.abandonSession(id) }
-        }) { sessionId ->
-            val installer = activity.packageManager.packageInstaller
-            try {
-                val callback = Intent(activity, CollieUpdateReceiver::class.java).setAction(CollieUpdateReceiver.ACTION)
-                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                    (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-                val status = PendingIntent.getBroadcast(activity, sessionId, callback, flags)
-                installer.openSession(sessionId).use { it.commit(status.intentSender) }
-            } catch (error: Exception) {
-                runCatching { installer.abandonSession(sessionId) }
-                dialog("Couldn’t open the installer", error.message ?: "Android couldn’t start the APK update.")
+        }, discard = VerifiedUpdate::discard, retryOrigin = origin.toString(), finish = ::saveDownload)
+    }
+
+    private fun saveDownload(update: VerifiedUpdate) {
+        if (Build.VERSION.SDK_INT < 29) {
+            chooseDestination(update)
+            return
+        }
+        // MediaStore gives us a new file without broad storage access. Only
+        // reveal it after the second digest check and stream close succeed.
+        run("Saving to Downloads…", {
+            val resolver = activity.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, update.filename)
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/vnd.android.package-archive")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
+            val uri = runCatching {
+                resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            }.getOrNull() ?: return@run null
+            update.save(
+                open = { resolver.openOutputStream(uri, "w") },
+                publish = {
+                    val ready = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                    check(resolver.update(uri, ready, null, null) == 1) {
+                        "Couldn’t finish saving the update."
+                    }
+                },
+                rollback = { resolver.delete(uri, null, null) },
+            )
+            saved.edit().putString("release", update.release.savedKey)
+                .putString("uri", uri.toString()).apply()
+            runCatching { downloadName(uri) }.getOrNull() ?: update.filename
+        }, discard = { update.discard() }, cancellable = false) { filename ->
+            if (filename == null) chooseDestination(update) else openDownloads(filename)
+        }
+    }
+
+    // Android owns destination selection. Never request package installation
+    // privileges or pass downloaded code to an installer from Collie.
+    @Suppress("DEPRECATION")
+    private fun chooseDestination(update: VerifiedUpdate) {
+        pendingSave = update
+        try {
+            activity.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/vnd.android.package-archive"
+                putExtra(Intent.EXTRA_TITLE, update.filename)
+            }, SAVE_APK)
+        } catch (_: Exception) {
+            pendingSave = null
+            update.discard()
+            dialog("Couldn’t save update", "Android couldn’t open the file picker.")
+        }
+    }
+
+    fun saveResult(destination: Uri?) {
+        val update = pendingSave ?: return
+        pendingSave = null
+        if (destination == null || destination.scheme != "content" ||
+            activity.isDestroyed || activity.isFinishing) {
+            update.discard()
+            return
+        }
+        // Once the picker creates a document, finish writing it even if
+        // the activity closes. A cancelled copy would leave a partial APK.
+        run("Saving update…", {
+            update.save(open = { activity.contentResolver.openOutputStream(destination, "wt") })
+        }, cancellable = false) {
+            dialog("Update saved", "Open the saved APK in Files to install. If Play Protect blocks it, stop and keep your current version.")
         }
     }
 
@@ -215,63 +281,27 @@ internal class CollieUpdates(private val activity: Activity) {
         }
     }
 
-    private fun prepareInstaller(apk: File, release: CollieRelease): Int {
-        val installer = activity.packageManager.packageInstaller
-        val parameters = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(CURRENT)
-            setSize(apk.length())
-            if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
-        }
-        val id = installer.createSession(parameters)
-        try {
-            installer.openSession(id).use { session ->
-                session.openWrite("base.apk", 0, apk.length()).use { output ->
-                    release.stageApk(apk, output)
-                    session.fsync(output)
-                }
-            }
-            return id
-        } catch (error: Exception) {
-            runCatching { installer.abandonSession(id) }
-            throw error
-        }
-    }
-
-    private fun <T> request(origin: URI, path: String, read: (HttpURLConnection) -> T): T {
-        val connection = origin.resolve("/app" + path).toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection
-        // A .gz file is the payload. Avoid a second layer of HTTP compression.
-        connection.setRequestProperty("Accept-Encoding", "identity")
-        connection.instanceFollowRedirects = false
-        connection.connectTimeout = 10_000
-        connection.readTimeout = 20_000
-        connection.useCaches = false
-        try {
-            require(connection.responseCode == 200) { "The server’s Collie release feed is unavailable." }
-            return read(connection)
-        } finally {
-            connection.disconnect()
-        }
-    }
-
     private fun dialog(title: String, message: String) {
         AlertDialog.Builder(activity).setTitle(title).setMessage(message).setPositiveButton("OK", null).show()
     }
 
     private fun <T> run(
-        message: String, work: ((String, Int?) -> Unit) -> T,
-        discard: (T) -> Unit = {}, finish: (T) -> Unit,
+        message: String, work: UpdateAttempt.((String, Int?) -> Unit) -> T,
+        discard: (T) -> Unit = {}, cancellable: Boolean = true, retryOrigin: String? = null, finish: (T) -> Unit,
     ) {
         if (active?.showing == true || activity.isDestroyed || activity.isFinishing) return
-        val progress = UpdateProgress(activity, message)
+        val progress = UpdateProgress(activity, message, cancellable)
         active = progress
         val attempt = progress.attempt
         Thread({
             val result = runCatching {
-                attempt.checkActive()
+                if (cancellable) attempt.checkActive()
                 var lastPercent: Int? = null
-                work { stage, percent ->
+                var lastStage = message
+                attempt.work { stage, percent ->
                     attempt.checkActive()
-                    if (percent == null || percent != lastPercent) {
+                    if (stage != lastStage || percent != lastPercent) {
+                        lastStage = stage
                         lastPercent = percent
                         activity.runOnUiThread {
                             if (progress.showing && !activity.isDestroyed && !activity.isFinishing) {
@@ -286,14 +316,25 @@ internal class CollieUpdates(private val activity: Activity) {
                 if (!progress.showing || activity.isDestroyed || activity.isFinishing) attempt.cancel()
                 progress.dismiss()
                 attempt.complete(result, discard) { completed ->
-                    completed.fold(finish) { dialog("Update unavailable", it.message ?: "Try checking for updates again.") }
+                    completed.fold(finish) { error ->
+                        if (error is UpdateUnavailable && retryOrigin != null) {
+                            AlertDialog.Builder(activity)
+                                .setTitle("Update unavailable")
+                                .setMessage(error.message)
+                                .setNegativeButton("Close", null)
+                                .setPositiveButton("Check again") { _, _ -> check(retryOrigin) }
+                                .show()
+                        } else {
+                            dialog("Update unavailable", error.message ?: "Try checking for updates again.")
+                        }
+                    }
                 }
             }
         }, "collie-update").start()
     }
 }
 
-private class UpdateProgress(activity: Activity, initialMessage: String) {
+private class UpdateProgress(activity: Activity, initialMessage: String, cancellable: Boolean) {
     private val text = TextView(activity).apply {
         gravity = Gravity.CENTER
         accessibilityLiveRegion = TextView.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -321,7 +362,8 @@ private class UpdateProgress(activity: Activity, initialMessage: String) {
         show(initialMessage, null)
         dialog = AlertDialog.Builder(activity)
             .setView(panel)
-            .setNegativeButton("Cancel") { _, _ -> attempt.cancel() }
+            .setCancelable(cancellable)
+            .apply { if (cancellable) setNegativeButton("Cancel") { _, _ -> attempt.cancel() } }
             .setOnCancelListener { attempt.cancel() }
             .create()
         dialog.setCanceledOnTouchOutside(false)
@@ -341,43 +383,4 @@ private class UpdateProgress(activity: Activity, initialMessage: String) {
     }
 
     fun dismiss() = dialog.dismiss()
-}
-
-class CollieUpdateReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != ACTION) return
-        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                @Suppress("DEPRECATION")
-                val confirmation = if (Build.VERSION.SDK_INT >= 33)
-                    intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
-                else intent.getParcelableExtra(Intent.EXTRA_INTENT) as? Intent
-                pending = confirmation
-                activity?.get()?.let(::resume)
-            }
-            PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> Unit
-            else -> Toast.makeText(context, "Android couldn’t install the Collie update.", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    companion object {
-        internal const val ACTION = "dev.collie.prototype.UPDATE_STATUS"
-        private var activity: WeakReference<Activity>? = null
-        private var pending: Intent? = null
-
-        internal fun resume(owner: Activity) {
-            activity = WeakReference(owner)
-            val confirmation = pending ?: return
-            pending = null
-            try {
-                owner.startActivity(confirmation)
-            } catch (_: Exception) {
-                Toast.makeText(owner, "Couldn’t open the Android installer.", Toast.LENGTH_LONG).show()
-            }
-        }
-
-        internal fun pause(owner: Activity) {
-            if (activity?.get() === owner) activity = null
-        }
-    }
 }

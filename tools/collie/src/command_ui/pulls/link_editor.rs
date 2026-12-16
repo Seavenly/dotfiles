@@ -9,7 +9,7 @@ use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use crate::{
     State, theme,
-    ui::{chrome_button, color, font, form_field, label, primary_button, with_availability},
+    ui::{chrome_button, color, font, form_field, label, primary_button, controls::target_size, with_availability},
 };
 
 type Reply<T> = oneshot::Receiver<Result<T, String>>;
@@ -179,7 +179,7 @@ pub(crate) fn start(s: &mut State, agent: &str, target: &Target, tx: &mut Tx) {
     tx.focus_when_shown("terminal-pr-url", false);
 }
 
-pub(crate) fn view(s: &State, agent: &Agent, heading: Option<El>, find_branch: bool) -> El {
+pub(crate) fn view(s: &State, agent: &Agent, find_branch: bool, touch: bool) -> El {
     let edit = s
         .link_draft
         .as_ref()
@@ -197,7 +197,7 @@ pub(crate) fn view(s: &State, agent: &Agent, heading: Option<El>, find_branch: b
             }
         })
         .press_on_return()
-        .h(26.0)
+        .h(target_size(touch, 26.0))
     });
     let mut panel = col().key("terminal-pr-editor").w_full().gap(6.0).child(
         row()
@@ -206,7 +206,6 @@ pub(crate) fn view(s: &State, agent: &Agent, heading: Option<El>, find_branch: b
             .min_w(0.0)
             .gap(6.0)
             .children(branch)
-            .children(heading.map(|title| title.grow(1.0)))
             .child(with_availability(
                 chrome_button(
                     "terminal-link-pr",
@@ -225,7 +224,7 @@ pub(crate) fn view(s: &State, agent: &Agent, heading: Option<El>, find_branch: b
                     },
                 )
                 .press_on_return()
-                .h(26.0),
+                .h(target_size(touch, 26.0)),
                 edit.map_or_else(|| s.hq_worker.is_some(), |draft| draft.save.is_none()),
             )),
     );
@@ -241,11 +240,13 @@ pub(crate) fn view(s: &State, agent: &Agent, heading: Option<El>, find_branch: b
                 .gap(6.0)
                 .child(
                     form_field(&draft.value)
+                        .h(target_size(touch, 34.0))
                         .key("terminal-pr-url")
                         .grow(1.0)
                         .min_w(0.0)
                         .label("GitHub pull request")
-                        .placeholder("GitHub URL or owner/repo#N", color(theme::MUTED))
+                        .placeholder(if touch { "GitHub PR URL" } else { "GitHub URL or owner/repo#N" }, color(theme::MUTED))
+                        .help("GitHub URL or owner/repo#N")
                         .on_edit(|s: &mut State| {
                             &mut s.link_draft.as_mut().expect("Link editor is visible").value
                         })
@@ -271,7 +272,9 @@ pub(crate) fn view(s: &State, agent: &Agent, heading: Option<El>, find_branch: b
                         "terminal-pr-save",
                         if saving { "Linking…" } else { "Link" },
                         save,
-                    ),
+                    )
+                    .h(target_size(touch, 30.0))
+                    .min_w(target_size(touch, 0.0)),
                     s.hq_worker.is_some() && !saving,
                 )),
         )
@@ -288,7 +291,7 @@ pub(crate) fn view(s: &State, agent: &Agent, heading: Option<El>, find_branch: b
                     lookup,
                 )
                 .press_on_return()
-                .h(26.0),
+                .h(target_size(touch, 26.0)),
                 s.hq_worker.is_some() && !saving && draft.lookup.is_none(),
             )),
         );

@@ -333,7 +333,7 @@ pub(super) fn copy_feedback(s: &mut State, id: &str, tx: &mut Tx) {
     diff::copy_for_agent(s, tx, context, "feedback");
 }
 
-pub(super) fn view(r: &ReviewState) -> Option<El> {
+pub(super) fn view(r: &ReviewState, touch: bool) -> Option<El> {
     let location = r.thread_preview?;
     location.file(r)?;
     let threads: Vec<_> = current_discussion(r)
@@ -348,7 +348,7 @@ pub(super) fn view(r: &ReviewState) -> Option<El> {
         content = content.child(label("There are no open threads at this line.").wrap());
     }
     for thread in threads {
-        content = content.child(overview::patch_thread(thread, seen));
+        content = content.child(overview::patch_thread(thread, seen, touch));
     }
     Some(
         col()
@@ -376,7 +376,7 @@ pub(super) fn view(r: &ReviewState) -> Option<El> {
                             .grow(1.0)
                             .truncate(),
                     )
-                    .child(chip("diff-discussion-close", "Close discussion", false, close).h(24.0)),
+                    .child(chip("diff-discussion-close", "Close discussion", false, close).h(crate::ui::controls::target_size(touch, 24.0))),
             )
             .child(
                 col()

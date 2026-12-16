@@ -56,9 +56,18 @@ def canonical(url):
     args = sorted((k, v) for k, v in parse_qsl(parts.query)
                   if not k.lower().startswith("utm_") and k.lower() not in {"fbclid", "gclid", "ref_src"})
     if host in {"youtu.be", "youtube.com", "www.youtube.com", "m.youtube.com"}:
-        video = parts.path[1:] if host == "youtu.be" else dict(args).get("v")
+        path = parts.path.rstrip("/")
+        video = None
+        if host == "youtu.be":
+            video = path[1:]
+        elif path == "/watch":
+            video = dict(args).get("v")
+        elif match := re.fullmatch(r"/(?:shorts|live|embed)/([A-Za-z0-9_-]{11})", path):
+            video = match[1]
         if video and re.fullmatch(r"[A-Za-z0-9_-]{11}", video):
             return "youtube.com/watch?v=" + video
+    if host == "open.spotify.com" and re.fullmatch(r"/episode/[A-Za-z0-9]{22}/?", parts.path):
+        args = [(key, value) for key, value in args if key.lower() not in {"si", "t"}]
     return host.removeprefix("www.") + parts.path.rstrip("/") + "?" + urlencode(args)
 
 
@@ -117,21 +126,52 @@ career action. Plain text, no markdown. Field character limits: {LIMITS}."""
         links = set()
         for line in result.stdout.splitlines():
             event = json.loads(line)
-            item = event.get("item", {})
-            if event.get("type") == "item.completed" and item.get("type") == "web_search":
-                for hit in item.get("results", []):
-                    if not isinstance(hit, dict):
-                        continue
-                    try:
-                        links.add(canonical(hit.get("url")))
-                    except ValueError:
-                        continue
+            if not isinstance(event, dict) or event.get("type") != "item.completed":
+                continue
+            item = event.get("item")
+            if not isinstance(item, dict) or item.get("type") != "web_search":
+                continue
+            hits = item.get("results")
+            if not isinstance(hits, list):
+                continue
+            for hit in hits:
+                if not isinstance(hit, dict):
+                    continue
+                try:
+                    links.add(canonical(hit.get("url")))
+                except ValueError:
+                    continue
         if not links:
             raise ValueError("No verifiable search results. Check web search on HQ.")
         return json.loads(answer.read_text()), links
 
 
-def publish(db, result, links, now):
+def coverage_key(url):
+    """Group formats only for repeat suppression, never for search verification."""
+    paper = re.fullmatch(r"arxiv\.org/(?:abs|pdf|html)/(\d{4}\.\d{4,5}(?:v\d+)?)(?:\.pdf)?\?.*", url)
+    if paper:
+        return "arxiv:" + paper[1]
+    if url.startswith("podcasts.apple.com/"):
+        parts = urlsplit("https://" + url)
+        show = re.search(r"/id([0-9]+)$", parts.path)
+        episodes = [v for k, v in parse_qsl(parts.query) if k == "i"]
+        if show and len(episodes) == 1 and re.fullmatch(r"[0-9]+", episodes[0]):
+            return "apple:" + show[1] + ":" + episodes[0]
+    return url
+
+
+def previous_media(db):
+    # Existing editions may use the original URL keys. Preserve their saved
+    # stories and ratings even when two old URLs now identify the same video.
+    for (key,) in db.execute("""
+        SELECT url FROM engineering_stories WHERE url LIKE 'youtube.com/%'
+        OR url LIKE 'm.youtube.com/%' OR url LIKE 'open.spotify.com/episode/%'
+        OR url LIKE 'arxiv.org/%' OR url LIKE 'podcasts.apple.com/%'
+    """):
+        yield coverage_key(canonical("https://" + key))
+
+
+def publish(db, result, links, now, *, since=None):
     def clean(value, limit):
         if not isinstance(value, str):
             raise ValueError("Invalid research response.")
@@ -143,33 +183,42 @@ def publish(db, result, links, now):
     if not isinstance(result["stories"], list) or not theme:
         raise ValueError("Missing edition or stories.")
     items, events, urls, headlines = [], set(), set(), set()
+    media = set(previous_media(db))
+    verified = False
     for raw in result["stories"]:
         try:
             story = {k: clean(raw[k], limit) for k, limit in LIMITS.items()}
-            if raw["url"] != story["url"]:
+            # Unlike prose, links and dates must survive without truncation.
+            if raw["url"] != story["url"] or raw["published"] != story["published"]:
                 continue
             url = canonical(story["url"])
             published = date.fromisoformat(story["published"])
+            if published.isoformat() != story["published"]:
+                continue
         except (KeyError, TypeError, ValueError):
             continue
         if (url not in links or published > date.today() or story["medium"] not in MEDIA
                 or story["topic"] not in TOPICS or any(not v for k, v in story.items() if k != "duration")):
             continue
+        verified = True
+        coverage = coverage_key(url)
+        if (since is not None and published < since) or coverage in media:
+            continue
         event = re.sub(r"[\W_]+", "-", story["event"].casefold()).strip("-")
         headline = re.sub(r"[\W_]+", " ", story["title"].casefold()).strip()
         if not headline or headline in headlines:
             continue
-        if not event or event in events or url in urls:
+        if not event or event in events or coverage in urls:
             continue
         events.add(event)
-        urls.add(url)
+        urls.add(coverage)
         headlines.add(headline)
         if not db.execute("SELECT 1 FROM engineering_stories WHERE url=? OR event=? OR headline=?",
                           (url, event, headline)).fetchone():
             items.append((url, event, headline, json.dumps(story)))
         if len(items) == 6:
             break
-    if result["stories"] and not urls:
+    if result["stories"] and not verified:
         raise ValueError("Could not verify the proposed stories against search results.")
     if not items:
         return "No new stories worth adding. Your last edition is unchanged."
@@ -224,6 +273,9 @@ def page(db, data, now):
                                     (cursor,)))
             if newer:
                 result["newer"] = newer[-1]["id"]
+                # Removing the last story on the oldest page should return to its neighbor.
+                if not rows:
+                    return page(db, dict(data, cursor=result["newer"]), now)
     result["stories"] = [dict(json.loads(row["data"]), id=row["id"], saved=bool(row["saved"]),
                               idea_saved=bool(row["idea_saved"]), rating=row["rating"]) for row in rows]
     return result
@@ -276,7 +328,7 @@ class Service:
                 if latest(db)["id"] != identifier:
                     return
                 now = int(time.time())
-                message = publish(db, output, links, now)
+                message = publish(db, output, links, now, since=since)
                 db.execute("UPDATE engineering_runs SET finished=?,message=? WHERE id=?", (now, message, identifier))
                 hq_brief.event(db, now, "Engineering brief checked" if message else "Engineering brief ready",
                                message or "Open Engineering in Today to read it.", level="info" if message else "success",

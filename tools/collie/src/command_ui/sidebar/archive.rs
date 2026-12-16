@@ -17,11 +17,26 @@ use crate::{
 
 pub(super) const TOGGLE: &str = "sidebar-archive-toggle";
 pub(super) const ROW: &str = "sidebar-archive/";
-// The archive reads as one more group under the agents: Settled's heading, one-line
-// rows, and the agent list's spacing.
-const HEIGHT: f32 = LINE_HEIGHT;
+// Space allocation, virtual row estimates and rendered heights must
+// agree when a pane crosses the threshold or the device folds.
+#[derive(Clone, Copy)]
+struct Layout {
+    show_folder: bool,
+    height: f32,
+}
 
-pub(super) fn wanted_height(s: &State, touch: bool) -> f32 {
+impl Layout {
+    fn new(width: f32, touch: bool, multiple: bool) -> Self {
+        let show_folder = width >= 230.0 && !multiple;
+        let height = if show_folder { LINE_HEIGHT } else { pt(36.) };
+        Self {
+            show_folder,
+            height: touch_target(touch, height),
+        }
+    }
+}
+
+pub(super) fn wanted_height(s: &State, width: f32, touch: bool) -> f32 {
     let count = count(s);
     if count == 0 {
         return 0.0;
@@ -30,7 +45,7 @@ pub(super) fn wanted_height(s: &State, touch: bool) -> f32 {
     if s.command.preferences.sidebar_archive_open {
         heading
             + ROW_GAP
-            + count as f32 * touch_target(touch, HEIGHT)
+            + count as f32 * Layout::new(width, touch, crate::servers::multiple(s)).height
             + (count - 1) as f32 * ROW_GAP
     } else {
         heading
@@ -58,11 +73,12 @@ pub(super) fn set_open(s: &mut State, open: bool, tx: &mut Tx) {
     }
 }
 
-fn item(s: &State, agent: &Agent, now: u64, show_folder: bool, touch: bool) -> El {
+fn item(s: &State, agent: &Agent, now: u64, layout: Layout, touch: bool) -> El {
     let id = agent.id.clone();
     let archived_at = agent.archived_at;
     let age = archived_at.and_then(|closed| relative_age(closed, now));
-    let location = show_folder
+    let location = layout
+        .show_folder
         .then(|| {
             Path::new(&agent.cwd)
                 .file_name()
@@ -76,10 +92,12 @@ fn item(s: &State, agent: &Agent, now: u64, show_folder: bool, touch: bool) -> E
     } else {
         location
     };
+    let server = crate::servers::label(s, &agent.target);
+    let context = server.map_or_else(String::new, |name| format!("{name} · "));
     let control = row()
         .role("button")
-        .label(format!("Resume {}", agent.title))
-        .help(format!("{} · {}", agent.provider_name(), agent.cwd))
+        .label(format!("Resume {context}{}", agent.title))
+        .help(format!("{context}{} · {}", agent.provider_name(), agent.cwd))
         .focusable(true)
         .on_press_tx(crate::journal::press(
             "sidebar-archive",
@@ -90,7 +108,7 @@ fn item(s: &State, agent: &Agent, now: u64, show_folder: bool, touch: bool) -> E
             },
         ))
         .w_full()
-        .h(touch_target(touch, HEIGHT))
+        .h(layout.height)
         .pl(4.0)
         .pr(9.0)
         .gap(5.0)
@@ -98,31 +116,49 @@ fn item(s: &State, agent: &Agent, now: u64, show_folder: bool, touch: bool) -> E
         .items_center()
         .hover(color(theme::CHROME))
         .focus_ring(1.0, 0.0, color(theme::LINK));
+    // Similar tasks often differ only by a trailing issue or run number.
+    // Keep ordinary prose readable from the start.
+    let title = text(&agent.title).help_when_truncated(&agent.title);
+    let title = if agent.title.trim_end().ends_with(char::is_numeric) {
+        title.truncate_middle()
+    } else {
+        title.truncate()
+    };
     let available = agent.archive_ready() && s.hq_worker.is_some();
-    if touch {
-        // A drawer can be narrower than the desktop rail. Put metadata below
-        // the title so similarly named tasks remain distinguishable.
-        let details = [Some(agent.provider_name()), note, age.as_deref()]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ");
-        let content = col()
-            .min_w(0.0)
-            .grow(1.0)
-            .gap(2.0)
-            .child(
-                text(&agent.title)
-                    .font(font(pt(12.0), 500.0))
-                    .color(color(theme::TEXT))
-                    .truncate(),
-            )
+    if touch || !layout.show_folder {
+        let details = [
+            server,
+            Some(agent.provider_name()),
+            note,
+            touch.then_some(age.as_deref()).flatten(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+        let metadata = row()
+            .w_full()
+            .items_center()
+            .gap(4.)
             .child(
                 text(&details)
                     .font(font(pt(10.5), 400.0))
                     .color(color(theme::MUTED))
+                    .min_w(0.)
+                    .grow(1.)
                     .truncate(),
-            );
+            )
+            .children(age.filter(|_| !touch).map(|age| {
+                text(age)
+                    .font(font(pt(10.), 450.).mono())
+                    .color(color(theme::MUTED))
+            }));
+        let content = col()
+            .min_w(0.0)
+            .grow(1.0)
+            .gap(2.0)
+            .child(title.font(font(pt(12.0), 500.0)).color(color(theme::TEXT)))
+            .child(metadata);
         return with_availability(control.child(content), available);
     }
     let control = control
@@ -135,14 +171,12 @@ fn item(s: &State, agent: &Agent, now: u64, show_folder: bool, touch: bool) -> E
                 .color(color(theme::MUTED)),
         )
         .child(
-            text(&agent.title)
+            title
                 .font(font(pt(12.0), 400.0))
                 .w(0.0)
                 .grow(1.0)
                 .min_w(0.0)
-                .color(color(theme::MUTED))
-                .truncate()
-                .help_when_truncated(&agent.title),
+                .color(color(theme::MUTED)),
         )
         .children(note.map(|note| {
             text(note)
@@ -190,7 +224,7 @@ pub(super) fn view(s: &State, width: f32, touch: bool) -> Option<El> {
         .child(header);
     if open {
         let now = unix_time();
-        let show_folder = width >= 230.0;
+        let layout = Layout::new(width, touch, crate::servers::multiple(s));
         let positions = Arc::clone(&s.archive.visible);
         let keys = Arc::clone(&positions);
         section = section.child(
@@ -201,18 +235,13 @@ pub(super) fn view(s: &State, width: f32, touch: bool) -> Option<El> {
                 .growth(GrowthSpec::default())
                 .virtual_rows(
                     positions.len(),
-                    touch_target(touch, HEIGHT),
+                    layout.height,
                     move |s: &State, row| format!("{ROW}{}", s.archive.agents[keys[row]].id).into(),
                     move |s: &State, row| {
-                        item(
-                            s,
-                            &s.archive.agents[positions[row]],
-                            now,
-                            show_folder,
-                            touch,
-                        )
+                        item(s, &s.archive.agents[positions[row]], now, layout, touch)
                     },
-                ),
+                )
+                .virtual_overscan(1.0, 0.5),
         );
     }
     Some(section)

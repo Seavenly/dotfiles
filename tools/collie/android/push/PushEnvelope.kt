@@ -15,3 +15,14 @@ internal fun decryptPush(binding: String, secret: ByteArray, sealed: ByteArray):
         secret.fill(0)
     }
 }
+
+// The encrypted on-device record also contains routing scope and local UI
+// labels. Copy only the fields required by HQ into each registration.
+internal fun pushRegistration(
+    device: (String) -> String, token: String, project: String,
+): Map<String, String> = mapOf(
+    "binding" to device("binding"),
+    "secret" to device("secret"),
+    "token" to token,
+    "project" to project,
+)

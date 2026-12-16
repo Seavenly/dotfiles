@@ -3937,12 +3937,20 @@ pub(crate) fn engineering(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.update(|s, _| {
         s.today.worker = Some(worker);
         s.hq_worker = Some(hq);
-        s.today.open = true;
-        s.today.reading_pane = super::ReadingPane::Brief;
     });
     rt.set_touch_controls(true);
     rt.set_viewport((390.0, 800.0), 1.0);
     step(rt);
+    rt.key(crate::proof::palette_chord());
+    step(rt);
+    rt.paste("engineering brief");
+    step(rt);
+    tap(rt, "palette-command/engineering/open")?;
+    wait(rt, |s| s.today.open && s.today.engineering.page.is_some())?;
+    ensure!(rt.state.today.engineering.page.as_ref().is_some_and(|page| {
+        page.run.is_empty() && !page.running && page.stories.is_empty()
+    }), "Opening Engineering from Command started research");
+    tap(rt, "engineering/back")?;
     tap(rt, "engineering/switch")?;
     screenshot(rt, &dir.join("engineering-chooser.png"))?;
     tap(rt, "engineering/choose")?;
@@ -3959,16 +3967,65 @@ pub(crate) fn engineering(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     }
     tap(rt, "engineering/generate")?;
     wait(rt, |s| s.today.engineering.page.as_ref().is_some_and(|page| page.running))?;
+    tap(rt, "compact-today-terminal")?;
+    rt.update(|s, _| s.today.engineering.check = Some(std::time::Instant::now()));
+    step(rt);
+    ensure!(rt.state.today.engineering.check.is_some(),
+        "Today checked Engineering progress behind the mobile terminal");
+    tap(rt, "compact-today-triage")?;
+    step(rt);
+    ensure!(rt.state.today.engineering.check.is_some(),
+        "Today checked Engineering progress behind mobile Triage");
+    tap(rt, "compact-today-brief")?;
+    step(rt);
+    ensure!(rt.state.today.engineering.check.is_none_or(|at| at > std::time::Instant::now()),
+        "Returning to Engineering did not resume the overdue check");
     tap(rt, "engineering/back")?;
     step(rt);
     tap(rt, "engineering/switch")?;
     tap(rt, "engineering/choose")?;
     wait_for_edition(rt)?;
     screenshot(rt, &dir.join("engineering-phone.png"))?;
-    tap(rt, "engineering/1/expand")?;
-    screenshot(rt, &dir.join("engineering-expanded.png"))?;
+    for width in [205., 256., 320., 390.] {
+        rt.set_viewport((width, 800.), 1.0);
+        step(rt);
+        if width == 205. {
+            screenshot(rt, &dir.join("engineering-narrow.png"))?;
+        }
+        crate::proof::visible_controls(rt, &[
+            "engineering/generate", "engineering/1/source", "engineering/1/Save", "engineering/1/expand",
+        ])?;
+    }
+    rt.set_viewport((320., 420.), 1.);
+    rt.update(|_, tx| tx.focus("today-brief", true));
+    step(rt);
+    rt.key(Key::End.into());
+    step(rt);
+    crate::proof::visible_controls(rt, &["engineering/2/Save"])?;
+    tap(rt, "engineering/2/Save")?;
+    wait(rt, |s| s.today.engineering.pending.is_none())?;
+    screenshot(rt, &dir.join("engineering-save-error.png"))?;
+    crate::proof::visible_controls(rt, &["engineering/error", "engineering/reload"])?;
+    tap(rt, "engineering/reload")?;
+    wait(rt, |s| s.today.engineering.pending.is_none())?;
+    ensure!(rt.find("engineering/reload").is_none());
+    crate::proof::visible_controls(rt, &["engineering/2/Save"])?;
+    rt.set_viewport((390., 800.), 1.);
+    rt.update(|_, tx| tx.focus("today-brief", true));
+    step(rt);
+    rt.key(Key::Home.into());
+    step(rt);
     tap(rt, "engineering/1/Save")?;
     wait(rt, |s| s.today.engineering.page.as_ref().is_some_and(|p| p.stories[0].saved))?;
+    tap(rt, "engineering/1/expand")?;
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    crate::proof::visible_controls(rt, &["engineering/1/copy-link"])?;
+    ensure!(rt.elements().iter().any(|e| e.text.as_deref() == Some("example.org")));
+    screenshot(rt, &dir.join("engineering-expanded.png"))?;
+    tap(rt, "engineering/1/copy-link")?;
+    ensure!(clipboard.text().as_deref().map(String::as_str) == Some("https://example.org/releases/1"));
+    ensure!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Copied")));
     tap(rt, "engineering/1/Save idea")?;
     wait(rt, |s| s.today.engineering.page.as_ref().is_some_and(|p| p.stories[0].idea_saved))?;
     tap(rt, "engineering/1/More like this")?;
@@ -3982,10 +4039,20 @@ pub(crate) fn engineering(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_touch_controls(false);
     step(rt);
     screenshot(rt, &dir.join("engineering-saved-desktop.png"))?;
+    tap(rt, "engineering/1/Saved")?;
+    wait(rt, |s| s.today.engineering.page.as_ref().is_some_and(|p| p.stories.is_empty()))?;
+    ensure!(rt.find("engineering/1/card").is_none(), "Removed story remained on the saved page");
     tap(rt, "engineering/back")?;
     ensure!(rt.find("engineering/switch").is_some());
     tap(rt, "engineering/switch")?;
     tap(rt, "engineering/choose")?;
+    wait_for_edition(rt)?;
+    tap(rt, "engineering/Earlier")?;
+    wait_for_edition(rt)?;
+    tap(rt, "engineering/Later")?;
+    wait_for_edition(rt)?;
+    crate::proof::visible_controls(rt, &["engineering/generate"])?;
+    tap(rt, "engineering/Earlier")?;
     wait_for_edition(rt)?;
     tap(rt, "engineering/1/expand")?;
     tap(rt, "engineering/1/discuss")?;

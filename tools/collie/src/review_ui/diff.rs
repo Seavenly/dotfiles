@@ -2091,7 +2091,7 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool, header: Header)
                         .child(label(change).key("diff-file-mode"))
                 }),
         )
-        .children(thread_marks::view(r))
+        .children(thread_marks::view(r, touch_controls))
         .children(local_comments::view(r));
     if file.lines.is_empty() && !continuous {
         let message = if file.binary {

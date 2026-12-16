@@ -127,9 +127,14 @@ def known_review(db, root, number):
     except (OSError, KeyError, TypeError, ValueError):
         saved = None
     if saved:
-        _, _, groups, _, _ = saved
-        candidates.update(f"{repo}#{number}" for repo, rows in groups.items()
+        candidates.update(f"{repo}#{number}" for repo, rows in saved.by_repo.items()
                           if any(row.get("number") == number for row in rows))
+        # The feed also carries open PRs outside the configured searches.
+        # A bare number must not prefer a listed PR over one of those.
+        for key in saved.linked:
+            match = hq_review.PR.fullmatch(key)
+            if match and int(match[2]) == number:
+                candidates.add(key.lower())
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 

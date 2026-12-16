@@ -26,6 +26,7 @@ from uuid import uuid4
 # reports none; an interactive shell reports its own.
 ANCHOR = ["/bin/zsh", "-f", "-i"] if sys.platform == "darwin" else ["/bin/cat"]
 
+from fixture_host import fixture_host
 from hq_reply_questions import reply_questions
 
 
@@ -312,7 +313,8 @@ def run(root, binary, stack):
         raise RuntimeError("Rex CLI is required")
     # HQ needs the Python the installer requires (see install-hq-mac.sh), not macOS's 3.9.
     python = sys.executable
-    host = [python, str(Path(__file__).with_name("hq-host.py").resolve())]
+    repo = Path(__file__).resolve().parent
+    host = [python, str(fixture_host(repo, root))]
     socket = root / "rex.sock"
     fake_bin = root / "bin"
     fake_bin.mkdir()
@@ -327,6 +329,8 @@ def run(root, binary, stack):
     env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}", REX_SERVER=str(socket),
                COLLIE_HQ_STATE=str(root / "hq"), HQ_PROOF_DIR=str(root), COLLIE_PROJECTS_DIR=str(work_dir),
                ZDOTDIR=str(shell_config), CLAUDE_CONFIG_DIR=str(root / "claude"), CODEX_HOME=str(root / "codex"))
+    # HQ prefers mise shims over PATH. Never launch a real provider in this fixture.
+    env["MISE_DATA_DIR"] = str(root / "mise")
     for provider in ("claude", "codex"):
         stub = fake_bin / provider
         stub.write_text(f"#!{python}\n" + '''
@@ -341,7 +345,6 @@ pending = result.with_suffix(".pending")
 pending.write_text(json.dumps({"argv":sys.argv[1:], "cwd":os.getcwd(), "config":config,
                                "launch":os.environ.get("COLLIE_HQ_LAUNCH"),
                                "path":os.environ.get("PATH", "")}))
-pending.replace(result)
 if sys.argv[1] not in ("--resume", "resume"):
     if provider == "claude":
         cfg = json.loads(sys.argv[sys.argv.index("--settings") + 1])["hooks"]
@@ -376,6 +379,9 @@ path.parent.mkdir(parents=True, exist_ok=True)
 if not path.exists():
     path.write_text(json.dumps(header) + "\\n")
 transcript = path.open("rb")
+# A launch record means the provider is ready for the next live-process
+# scan, including an open transcript that proves which conversation it owns.
+pending.replace(result)
 print("HQ_RESUME_FIXTURE", flush=True)
 time.sleep(120)
 ''')
@@ -408,7 +414,7 @@ time.sleep(120)
     if launch_gate is not None:
         launch_gate.mkdir()
         env["HQ_TEST_LAUNCH_PENDING"] = str(launch_gate)
-        env["PYTHONPATH"] = str(Path(host[1]).parent)
+        env["PYTHONPATH"] = str(repo)
         service_command = [host[0], "-c", """
 import os, runpy, sys, time
 from pathlib import Path
@@ -433,7 +439,7 @@ module["main"]()
 """, host[1]]
     elif clipboard_gate is not None:
         env["HQ_TEST_CLIPBOARD_GATE"] = str(clipboard_gate)
-        env["PYTHONPATH"] = str(Path(host[1]).parent)
+        env["PYTHONPATH"] = str(repo)
         service_command = [host[0], "-c", """
 import os, runpy, sys, time
 from pathlib import Path
@@ -455,7 +461,7 @@ module["main"]()
 """, host[1]]
     elif resume_gate is not None:
         env["HQ_TEST_RESUME_GATE"] = str(resume_gate)
-        env["PYTHONPATH"] = str(Path(host[1]).parent)
+        env["PYTHONPATH"] = str(repo)
         service_command = [host[0], "-c", """
 import os, runpy, sys, time
 from pathlib import Path
@@ -484,7 +490,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 """, host[1]]
     elif os.environ.get("COLLIE_TEST_SLOW_WAIT_CLOCK"):
         env["COLLIE_TEST_WAIT_CLOCK_MARKER"] = str(root / "slow-clock-request")
-        env["PYTHONPATH"] = str(Path(host[1]).parent)
+        env["PYTHONPATH"] = str(repo)
         service_command = [host[0], "-c", """
 import os, runpy, sys, time
 from pathlib import Path
@@ -503,7 +509,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 """, host[1]]
     elif archive_scale:
         env["HQ_TEST_ARCHIVE_GATE"] = str(root / "archive-page")
-        env["PYTHONPATH"] = str(Path(host[1]).parent)
+        env["PYTHONPATH"] = str(repo)
         service_command = [host[0], "-c", """
 import os, runpy, sys, time
 from pathlib import Path
@@ -524,7 +530,7 @@ handler.send_archive = gated_archive
 module["main"]()
 """, host[1]]
     elif agent_split == "legacy":
-        env["PYTHONPATH"] = str(Path(host[1]).parent)
+        env["PYTHONPATH"] = str(repo)
         service_command = [host[0], "-c", """
 import runpy, sys
 sys.argv.pop(0)
@@ -1572,7 +1578,12 @@ Should I start a canary after review?
         rpc("block.close", {**address, "block_id": block})
         eventually(lambda: next((row for row in attention()["agents"]
                                  if row["id"] == agent["id"] and row["archived_at"]), None))
-        result = request(f"/v1/agents/{agent['id']}/resume", post=True)
+        try:
+            result = request(f"/v1/agents/{agent['id']}/resume", post=True)
+        except HTTPError as error:
+            raise AssertionError(
+                f"{provider} could not restore its window ({error.code}): {json.load(error)['message']}"
+            ) from error
         assert result["session"] == session
         labels = [window["label"] for window in rpc("session.view", address)["windows"]]
         assert labels == ["Before", title, "After"], labels

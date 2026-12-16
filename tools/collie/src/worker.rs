@@ -123,7 +123,7 @@ impl ReviewPreviews {
             && self.agent.as_ref().is_some_and(|frame| {
                 frame
                     .as_ref()
-                    .is_ok_and(|frame| frame.target == route.target)
+                    .is_ok_and(|frame| frame.live_for(&route.target))
             })
     }
 }
@@ -153,6 +153,7 @@ impl ReviewQuestionDestination {
             Self::Review(route) => snapshot.review.receives_agent_input(route),
             Self::Terminal { target, selection } => {
                 snapshot.selected.as_ref() == Some(target)
+                    && snapshot.frame.as_ref().is_none_or(|frame| !frame.paused)
                     && snapshot.selection_ack == *selection
                     && snapshot.terminal_error.is_none()
             }
@@ -329,10 +330,13 @@ impl From<Value> for TerminalInput {
 
 #[derive(Default)]
 struct Published {
+    // Manual retry wakes only this server's current backoff. No command
+    // may survive a successful reconnect and tear down a healthy session.
+    retry: Arc<Notify>,
     // Keep a bounded diagnosis across retries without persisting any RPC
     // payloads, hostnames or terminal output.
     last_drop: Option<(std::time::Instant, &'static str, u32)>,
-    #[cfg(all(target_os = "android", collie_webview))]
+    #[cfg(feature = "android-client")]
     alert_catalog: tokio::sync::watch::Sender<Arc<[Session]>>,
     revision: u64,
     last_full_revision: u64,
@@ -423,6 +427,7 @@ async fn run(
     server: &str,
     mut focus: tokio::sync::watch::Receiver<bool>,
 ) {
+    let manual_retry = shared.lock().unwrap().retry.clone();
     let first_retry = Duration::from_millis(450);
     let mut retry = first_retry;
     let mut fast_retry = None;
@@ -430,7 +435,7 @@ async fn run(
         let started = tokio::time::Instant::now();
         let result = async {
             let endpoint = source.connect().await?;
-            let mut readers = Readers::start(&endpoint,wake.clone());
+            let mut readers = Readers::start(&endpoint,wake.clone(),manual_retry.clone());
             loop {
                 let (mut state,active) = {
                     let value = shared.lock().unwrap();
@@ -455,7 +460,14 @@ async fn run(
             Err(e) => {
                 // Subscribe before publishing Offline, including a resume
                 // between the UI wake and the first poll of the retry timer.
-                let resumed = RESUMED.notified();
+                let foreground = RESUMED.notified();
+                let manual = manual_retry.notified();
+                let resumed = async {
+                    tokio::select! {
+                        _ = foreground => (),
+                        _ = manual => (),
+                    }
+                };
                 // No automatic replay of input or mutations after an uncertain result.
                 while rx.try_recv().is_ok() {}
                 let established = {
@@ -464,14 +476,19 @@ async fn run(
                     if established {
                         let reason = if e.is::<tokio::time::error::Elapsed>() {
                             "Rex request timed out"
-                        } else if e.chain().any(|cause| cause.to_string() == "Rex control transport interrupted") {
+                        } else if e
+                            .chain()
+                            .any(|cause| cause.to_string() == "Rex control transport interrupted")
+                        {
                             "Rex control stream interrupted"
                         } else if e.is::<std::io::Error>() {
                             "Transport I/O failed"
                         } else {
                             "Rex operation failed"
                         };
-                        let count = value.last_drop.map_or(1, |(_, _, count)| count.saturating_add(1));
+                        let count = value
+                            .last_drop
+                            .map_or(1, |(_, _, count)| count.saturating_add(1));
                         value.last_drop = Some((std::time::Instant::now(), reason, count));
                     }
                     value.snapshot.connection = Connection::Offline(format!("{e:#}"));
@@ -567,16 +584,17 @@ async fn connected(
     server: &str,
     active: bool,
 ) -> Result<bool> {
+    // Opening an existing read-only preview is independent of the command
+    // handshake. Frames stay queued until the control connection succeeds.
+    // A focus change or failed connection cancels the reader with this visit.
+    if active && state.selected.is_some() {
+        readers.preview.select(state.selected.clone());
+    }
     let mut backend = Backend::connect_endpoint(endpoint).await?;
     state.connection = Connection::Online(backend.control.version.clone());
     state.native_window_ops = backend.control.api_revision >= 24;
     publish(shared, state, wake, Change::Full);
     let layout = layout::Worker::start(endpoint, readers.catalog_refresher(), wake.clone());
-    // The saved address can be verified by its stream while the independent
-    // catalog reader loads all spaces and terminal metadata.
-    if active && state.selected.is_some() {
-        readers.preview.select(state.selected.clone());
-    }
     let mut agent_preview = PreviewReader::start(endpoint, wake.clone());
     let mut tuicr_preview = PreviewReader::start(endpoint, wake.clone());
     let mut companion_preview = PreviewReader::start(endpoint, wake.clone());
@@ -761,6 +779,8 @@ async fn connected(
                     }
                     Command::Input(target, input, epoch, requirement)
                         if state.connection_epoch == epoch && state.selected.as_ref() == Some(&target)
+                            && !readers.preview.paused()
+                            && state.frame.as_ref().is_none_or(|frame| !frame.paused)
                             && (!matches!(input, TerminalInput::WheelNotches { .. })
                                 || state.frame.as_ref().is_some_and(|frame| frame.target == target
                                     && frame.wheel == crate::terminal_screen::WheelBehavior::Mouse))
@@ -820,7 +840,7 @@ async fn connected(
                         state.review.agent_route = route;
                     }
                     Command::ReviewAgentInput(visit, input)
-                        if state.review.receives_agent_input(&visit) => {
+                        if state.review.receives_agent_input(&visit) && !agent_preview.paused() => {
                         let result = agent_preview.with_live_frames(
                             &visit.target, deliver_input(&mut backend, &visit.target, input, wake), |frame| {
                                 state.review.agent = Some(Ok(frame));
@@ -840,7 +860,11 @@ async fn connected(
                         }
                     }
                     Command::PrepareReviewQuestion { destination, text, reply } => {
-                        let result = if destination.accepts(state) {
+                        let suspended = match &destination {
+                            ReviewQuestionDestination::Review(_) => agent_preview.paused(),
+                            ReviewQuestionDestination::Terminal { .. } => readers.preview.paused(),
+                        };
+                        let result = if !suspended && destination.accepts(state) {
                             let paste = json!({"type": "paste", "payload": {"text": text}});
                             match backend.event(destination.target(), paste).await {
                                 Ok(()) => {
@@ -934,6 +958,8 @@ async fn connected(
                     }
                     Command::ReviewTuicrInput(target, input)
                         if tuicr_target.as_ref() == Some(&target)
+                            && !tuicr_preview.paused()
+                            && state.review.tuicr.as_ref().is_some_and(|v| v.as_ref().is_ok_and(|f| f.live_for(&target)))
                             && let Some(controller) = &mut tuicr_controller => {
                         let result = tuicr_preview.with_live_frames(
                             &target, deliver_input(controller, &target, input, wake), |frame| {
@@ -1014,9 +1040,11 @@ async fn connected(
                         state.terminal_error = None;
                         tried_preview_again = false;
                         if active {readers.preview.select(state.selected.clone());}
-                    } else if active && state.terminal_error.is_some() && !tried_preview_again {
+                    } else if active && state.terminal_error.is_some() && !tried_preview_again
+                        && let Some(target) = state.selected.clone()
+                    {
                         tried_preview_again = true;
-                        readers.preview.select(state.selected.clone());
+                        readers.preview.recover(target);
                     } else if active && readers.preview.epoch() == 0 {
                         readers.preview.select(state.selected.clone());
                     }
@@ -1088,7 +1116,8 @@ async fn connected(
 
 fn set_command_frame(state: &mut Snapshot, frame: TerminalFrame) -> Change {
     let same_grid = state.frame.as_ref().is_some_and(|old| {
-        old.target == frame.target && old.columns == frame.columns && old.height() == frame.height()
+        old.target == frame.target && old.columns == frame.columns
+            && old.height() == frame.height() && old.paused == frame.paused
     });
     let recovering = state.terminal_error.take().is_some();
     state.frame = Some(frame);
@@ -1208,7 +1237,10 @@ async fn deliver_input(
             if lines == 0 {
                 return Ok(false);
             }
-            backend.wheel_notches(target, cell, lines).await.map(|_| true)
+            backend
+                .wheel_notches(target, cell, lines)
+                .await
+                .map(|_| true)
         }
         TerminalInput::ScrollKeys {
             lines,
@@ -1226,7 +1258,7 @@ async fn deliver_input(
                     target,
                     "write",
                     json!({
-                        "data": key.repeat(lines.unsigned_abs().min(24))
+                        "data": key.repeat(lines.unsigned_abs().min(crate::backend::MAX_SCROLL_BATCH))
                     }),
                 )
                 .await

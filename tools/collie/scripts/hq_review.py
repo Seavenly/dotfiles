@@ -1,7 +1,7 @@
 """Read GitHub and tuicr on the Rex host for the Collie Review workspace."""
 
 from concurrent.futures import ThreadPoolExecutor
-from collections import OrderedDict
+from collections import OrderedDict, namedtuple
 from dataclasses import asdict, dataclass
 from datetime import datetime, time as hour, timedelta, timezone
 from hashlib import sha256
@@ -1391,6 +1391,9 @@ def local_launch(entry, git):
     return str(cwd), f"{base}...{head}"
 
 
+FeedCache = namedtuple("FeedCache", "attempted updated by_repo errors search_limits linked")
+
+
 def load_feed_cache(path, settings):
     with path.open("rb") as source:
         persisted = source.read(CACHE_LIMIT + 1)
@@ -1419,8 +1422,8 @@ def load_feed_cache(path, settings):
         groups[repo] = rows
     linked = {row["key"]: row for row in object_list(data.get("linked", []))
               if isinstance(row.get("key"), str) and isinstance(row.get("updated"), str)}
-    return (attempted, updated, groups, errors,
-            {repo: search_limits[repo] for repo in groups if repo in search_limits}, linked)
+    return FeedCache(attempted, updated, groups, errors,
+                     {repo: search_limits[repo] for repo in groups if repo in search_limits}, linked)
 
 
 def save_feed_cache(path, key, attempted, updated, by_repo, errors, search_limits, linked=None):

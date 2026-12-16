@@ -143,6 +143,9 @@ impl BriefAction {
     }
 
     pub(crate) fn command_label(self, s: &State) -> Option<&'static str> {
+        if !s.today.open && matches!(self, Self::Engineering) {
+            return (s.today.worker.is_some() && !s.show_notifications).then(|| self.title(s));
+        }
         (s.today.open
             && !s.epic.open
             && !s.show_notifications
@@ -160,7 +163,12 @@ impl BriefAction {
             return;
         }
         match self {
-            Self::Engineering => super::engineering::open(s, tx),
+            Self::Engineering => {
+                if !s.today.open {
+                    s.show_today(tx);
+                }
+                super::engineering::open(s, tx);
+            }
             Self::Refresh => s.today.read(s.today.day.clone()),
             Self::Copy => {
                 if let Some((snapshot, brief)) = document(s) {

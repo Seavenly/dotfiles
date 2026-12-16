@@ -578,7 +578,7 @@ impl State {
                 .requested_agent
                 .as_ref()
                 .is_some_and(|request| request.target == route.target)
-            && route.target == frame.target)
+            && frame.live_for(&route.target))
             .then_some(route)
     }
 

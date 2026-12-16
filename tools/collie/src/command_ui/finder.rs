@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::{cmp::Reverse, path::Path, rc::Rc, sync::Arc, time::Duration};
 
 use collie::backend::Target;
@@ -166,6 +167,15 @@ enum Scope {
 }
 
 impl Scope {
+    fn caption(self) -> &'static str {
+        match self {
+            Scope::All => "All",
+            Scope::Inbox => "Inbox",
+            Scope::Pinned => "Pinned",
+            Scope::Working => "Working",
+        }
+    }
+
     fn includes(self, s: &State, tab: &Tab<'_>) -> bool {
         match self {
             Scope::All => true,
@@ -202,16 +212,16 @@ fn filters(active: Scope, touch: bool, width: f32, inbox: usize) -> El {
         .px(7.0)
         .gap(2.0)
         .items_center();
-    for (scope, key, caption) in [
-        (Scope::All, "finder-all", "All"),
-        (Scope::Inbox, "finder-inbox", "Inbox"),
-        (Scope::Pinned, "finder-pinned", "Pinned"),
-        (Scope::Working, "finder-working", "Working"),
+    for (scope, key) in [
+        (Scope::All, "finder-all"),
+        (Scope::Inbox, "finder-inbox"),
+        (Scope::Pinned, "finder-pinned"),
+        (Scope::Working, "finder-working"),
     ] {
         let name = if scope == Scope::Inbox && width >= 310.0 {
             format!("Inbox {}", inbox)
         } else {
-            caption.to_owned()
+            scope.caption().to_owned()
         };
         filters = filters.child(
             chrome_button(key, &name, active == scope, move |s, tx| {
@@ -234,6 +244,7 @@ fn filters(active: Scope, touch: bool, width: f32, inbox: usize) -> El {
 }
 
 pub(super) struct Finder {
+    viewport: crate::ui::controls::ListViewport,
     scope: Scope,
     query: TextEdit,
     commands: Option<super::palette::Palette>,
@@ -263,6 +274,7 @@ impl Finder {
         // match it. Never use a saved title to resume an archived task.
         let previous = super::navigation::previous_terminal(s).map(Choice::Open);
         Self {
+            viewport: Default::default(),
             query: TextEdit::new(""),
             scope: Scope::All,
             commands: None,
@@ -271,6 +283,7 @@ impl Finder {
             menu_trigger,
             origin,
             archive_search: ArchiveSearch {
+                names: Arc::new(crate::servers::search_names(s)),
                 job,
                 current: None,
                 hits: None,
@@ -299,6 +312,7 @@ impl Finder {
 }
 
 struct ArchiveSearch {
+    names: Arc<BTreeMap<String, String>>,
     job: Latest<ArchivedHits>,
     current: Option<(Arc<Archive>, String)>,
     hits: Option<ArchivedHits>,
@@ -330,9 +344,10 @@ impl ArchiveSearch {
             return false;
         }
         let request = (archive.clone(), query);
-        self.job.request(request.clone(), |(archive, query)| {
+        let names = Arc::clone(&self.names);
+        self.job.request(request.clone(), move |(archive, query)| {
             let words: Vec<_> = query.split_whitespace().collect();
-            let mut hits = rank_archive(&archive, &query, &words);
+            let mut hits = rank_archive(&archive, &query, &words, &names);
             hits.sort_by_key(|(rank, _)| *rank);
             hits
         });
@@ -615,13 +630,20 @@ fn stage(tab: &Tab<'_>) -> usize {
         .unwrap_or(Group::ALL.len())
 }
 
-pub(crate) fn rank_archive(archive: &Archive, query: &str, words: &[&str]) -> ArchivedHits {
+pub(crate) fn rank_archive(
+    archive: &Archive,
+    query: &str,
+    words: &[&str],
+    names: &BTreeMap<String, String>,
+) -> ArchivedHits {
     archive
         .resumable
         .iter()
         .filter_map(|&position| {
             let entry = archive_entry(archive, position)?;
-            Some((rank(entry, archive, query, words, None)?, position))
+            let owner = collie::server_id::server_of(&archive.agents[position].id);
+            let server = names.get(owner).map(String::as_str);
+            Some((rank(entry, archive, query, words, server)?, position))
         })
         .collect()
 }
@@ -665,7 +687,7 @@ fn matches<'a>(s: &'a State, catalog: &'a Catalog<'a>, finder: &Finder) -> Vec<E
     let words: Vec<_> = query.split_whitespace().collect();
     let local_hits;
     let archive_hits = if archive.resumable.len() <= SYNCHRONOUS_ARCHIVE_LIMIT {
-        local_hits = rank_archive(archive, &query, &words);
+        local_hits = rank_archive(archive, &query, &words, &finder.archive_search.names);
         local_hits.as_slice()
     } else if finder
         .archive_search
@@ -693,6 +715,15 @@ fn matches<'a>(s: &'a State, catalog: &'a Catalog<'a>, finder: &Finder) -> Vec<E
     matches.into_iter().map(|(_, entry)| entry).collect()
 }
 
+fn query_changed(s: &mut State, tx: &mut Tx) {
+    if let Some(finder) = &mut s.command.finder {
+        finder.selected = None;
+        finder.archive_search.submit_when_ready = false;
+        finder.search_archive(&s.archive);
+    }
+    tx.scroll_to_instant(RESULTS, 0.0, 0.0);
+}
+
 fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let step = if event.mods.ctrl && !event.mods.alt && !event.mods.logo && !event.mods.shift {
         match event.key {
@@ -702,8 +733,8 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
     } else if event.mods == Default::default() {
         match event.key {
-            Key::Down => Some(true),
-            Key::Up => Some(false),
+            Key::Down | Key::PageDown => Some(true),
+            Key::Up | Key::PageUp => Some(false),
             Key::Enter => None,
             _ => return false,
         }
@@ -735,11 +766,7 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let current = finder.active(&options);
     if let Some(down) = step {
-        let next = if down {
-            (current + 1) % options.len()
-        } else {
-            (current + options.len() - 1) % options.len()
-        };
+        let next = finder.viewport.next(&event.key, down, current, options.len());
         let choice = options[next].choice();
         tx.scroll_into_view_in(RESULTS, options[next].key());
         let finder = s.command.finder.as_mut().expect("Finder is open");
@@ -956,19 +983,23 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4], touch: bool) 
                             format!("finder-archived/{}", archive.agents[*position].id).into()
                         }
                     },
-                    move |_: &State, index| match &rows[index] {
+                    move |s: &State, index| match &rows[index] {
                         VisibleRow::Open(row) => row.view(index == active, note_width, row_height),
                         VisibleRow::Archived(position) => {
                             let entry = archive_entry(&mounted_archive, *position)
                                 .expect("An archive search row has a saved identity");
-                            ResultRow::from_entry(&mounted_archive, entry, now).view(
-                                index == active,
-                                note_width,
-                                row_height,
-                            )
+                            let mut row = ResultRow::from_entry(&mounted_archive, entry, now);
+                            let target = &mounted_archive.agents[*position].target;
+                            if let Some(server) = crate::servers::label(s, target) {
+                                row.context.insert_str(0, &format!("{server} · "));
+                            }
+                            row.view(index == active, note_width, row_height)
                         }
                     },
                 )
+                // Keep one screen of matches on either side for paging,
+                // even after an asynchronous archive search completes.
+                .virtual_overscan(1.0, 0.5)
                 .virtual_rows_version(row_version),
         );
     }
@@ -984,23 +1015,37 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4], touch: bool) 
         },
     )
     .on_edit(|s: &mut State| &mut s.command.finder.as_mut().expect("finder is open").query)
-    .on_input_change(|s: &mut State, tx| {
-        if let Some(finder) = &mut s.command.finder {
-            finder.selected = None;
-            finder.archive_search.submit_when_ready = false;
-            finder.search_archive(&s.archive);
-        }
-        tx.scroll_to_instant(RESULTS, 0.0, 0.0);
-    })
+    .on_input_change(query_changed)
     .on_input_key(input_key);
     if let Some(&active) = options.get(active) {
         query = query.active_descendant(active.key());
     } else if try_commands {
         query = query.active_descendant(TRY_COMMANDS);
     }
+    // A keyboard or hinge can hide the strip after a filter was chosen.
+    // Keep that filter visible and removable without discarding the query.
+    let switch = if !show_filters && finder.scope != Scope::All {
+        let caption = finder.scope.caption();
+        chrome_button("finder-clear-scope", &format!("{caption} ×"), true, |s, tx| {
+            Scope::All.select(s, tx);
+        })
+        .label(format!("Clear {caption} filter and search all tasks"))
+        .press_on_return()
+    } else {
+        chrome_button("finder-commands", "Commands", false, commands)
+    };
+    let clear = (!finder.query.text.is_empty()).then(|| {
+        crate::ui::controls::clear_search("finder-clear", INPUT, touch, |s, tx| {
+            if let Some(finder) = &mut s.command.finder {
+                finder.query.clear();
+                query_changed(s, tx);
+            }
+        })
+    });
     let search = crate::ui::controls::search_bar(
         query,
-        chrome_button("finder-commands", "Commands", false, commands),
+        clear,
+        switch,
         chrome_button("finder-close", "Close", false, cancel),
         touch,
         dialog_width,
@@ -1022,6 +1067,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4], touch: bool) 
             .child(
                 col()
                     .key(RESULTS)
+                    .on_scroll_offset(finder.viewport.observe())
                     .role("listbox")
                     .label("Matching tasks")
                     .w_full()

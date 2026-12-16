@@ -8,9 +8,9 @@ use tokio::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Read {
-    /// Initial attach, explicit request, resume, or an ordinary desktop read.
+    /// Initial attach, explicit request, or resume.
     Workspace,
-    /// Android foreground timer.
+    /// Foreground timer on any client.
     Poll,
     /// Background alerts only. Never publish this as layout or selection.
     Alerts,
@@ -43,29 +43,51 @@ impl Snapshot {
         listed: &[Session],
         events: CatalogEvents,
     ) -> Result<bool> {
-        let (session, block) = match events {
+        let dirty = match events {
             CatalogEvents::Quiet => return Ok(true),
             CatalogEvents::Other => return Ok(false),
-            CatalogEvents::Terminal { session, block } => (session, block),
+            CatalogEvents::Terminals(dirty) => dirty,
         };
-        let has_terminal = |s: &Session| {
-            s.session_id == session && s.blocks.iter().any(|b| b.terminal() && b.block_id == block)
+        let has_terminal = |s: &Session, (session, block): &(String, String)| {
+            s.session_id == *session
+                && s.blocks
+                    .iter()
+                    .any(|b| b.terminal() && b.block_id == *block)
         };
-        let Some(index) = self.sessions.iter().position(has_terminal) else {
-            return Ok(false);
-        };
+        let mut indices = Vec::new();
+        for target in &dirty {
+            let Some(index) = self.sessions.iter().position(|s| has_terminal(s, target)) else {
+                return Ok(false);
+            };
+            if !indices.contains(&index) {
+                indices.push(index);
+            }
+        }
         // All sessions in a reusable snapshot are attached. Passing only a
         // subset to read_listed would forget the other attachments.
-        let mut details = backend
-            .read_details(vec![listed[index].clone()], !self.alerts_only)
-            .await?;
-        let Some(next) = details.pop().filter(has_terminal) else {
-            return Ok(false);
-        };
-        if next.blocks.iter().any(|b| !b.warning.is_empty()) {
+        let subset = indices.iter().map(|&i| listed[i].clone()).collect();
+        let details = backend.read_details(subset, !self.alerts_only).await?;
+        // A terminal may disappear between list and details. Validate the
+        // entire batch before publishing any replacement.
+        if details.len() != indices.len()
+            || details
+                .iter()
+                .zip(&indices)
+                .any(|(s, &i)| s.session_id != listed[i].session_id)
+            || details
+                .iter()
+                .flat_map(|s| &s.blocks)
+                .any(|b| !b.warning.is_empty())
+            || dirty
+                .iter()
+                .any(|target| !details.iter().any(|s| has_terminal(s, target)))
+        {
             return Ok(false);
         }
-        Arc::make_mut(&mut self.sessions)[index] = next;
+        let sessions = Arc::make_mut(&mut self.sessions);
+        for (index, session) in indices.into_iter().zip(details) {
+            sessions[index] = session;
+        }
         Ok(true)
     }
 }

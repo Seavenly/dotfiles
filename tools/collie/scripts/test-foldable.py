@@ -28,8 +28,14 @@ def check(binary, out):
         for mode in ("unfold", "pan", "ime", "search", "ui-scale"):
             run(sys.executable, scripts / "test-terminal-exit.py", binary, f"--{mode}")
         run(sys.executable, scripts / "test-usage.py", binary, out / "usage")
+        folded_receipt = out / "receipts/phone-composer-retry-folded-125.png"
+        folded_receipt.unlink(missing_ok=True)
         run(sys.executable, scripts / "test-catalog-recovery.py", binary,
             out / "receipts", "composer-ack", COLLIE_FOLDED_COMPOSER_RECEIPTS_PROOF="1")
+        if not folded_receipt.is_file():
+            raise RuntimeError("The receipt test skipped the folded composer at 125%")
+        run(sys.executable, scripts / "test-catalog-recovery.py", binary,
+            out / "preview", "preview-retry")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the production server manager and launcher across four cold starts."""
+"""Check the production server manager and launcher across six cold starts."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
@@ -17,8 +17,10 @@ def serve_hq(marker, created, token):
     address = dict(session=created["session_id"], block=created["initial_windows"][0]["block_ids"][0])
     agent = dict(id="1"*32, provider="codex", title="Same task", starting=False, **address)
     archived = dict(agent, id="2"*32, title="Completed", session="old", block="old", archived_at=123)
-    note = dict(id="3"*32, title=marker, body="Ready", target=address,
+    note = dict(id="3"*32, title="Same task", body="Ready", target=address,
                 agent=agent["id"], source="agent", level="info")
+    brief = dict(id="4"*32, title="Engineering brief", body="New edition",
+                 source="engineering", level="info")
     dismissed = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
@@ -37,9 +39,13 @@ def serve_hq(marker, created, token):
             self.wfile.write(payload)
 
         def do_GET(self):
-            if self.path.startswith("/v1/attention"):
+            if self.path == "/v1/usage":
+                used = 17 if marker == "FIRST" else 62
+                self.respond(dict(accounts=[dict(provider="codex", label="",
+                                                windows=[dict(label="7d", used=used)])]))
+            elif self.path.startswith("/v1/attention"):
                 self.respond(dict(questions=[], waits=[], reports=[], agents=[agent, archived],
-                                  notifications=[] if dismissed.is_set() else [note]))
+                                  notifications=[brief] if dismissed.is_set() else [note, brief]))
             else:
                 self.send_error(404)
 
@@ -101,7 +107,13 @@ def run(binary, output):
                 prefix = "COLLIE_" if len(hosts) == 1 else "COLLIE_SECOND_"
                 env[prefix + "HQ_URL"] = f"http://127.0.0.1:{host.server_port}"
                 env[prefix + "HQ_TOKEN_FILE"] = str(token_file)
-            for phase in ("add", "restore", "disconnected", "secondary"):
+            for phase in ("retry-home", "add", "retry-hq", "restore", "disconnected", "secondary"):
+                if phase in ("retry-home", "retry-hq"):
+                    # Leave Rex intact and restore only the affected local
+                    # token file between the first and second retry.
+                    key = "COLLIE_HQ_TOKEN_FILE" if phase == "retry-home" else "COLLIE_SECOND_HQ_TOKEN_FILE"
+                    held = Path(env[key])
+                    held.rename(held.with_suffix(".held"))
                 subprocess.run([binary, "--proof", output], check=True, timeout=45,
                                env=dict(env, COLLIE_MULTI_SERVER_PROOF=phase))
                 if phase == "add":

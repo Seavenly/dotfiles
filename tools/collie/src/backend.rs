@@ -12,6 +12,7 @@ mod window;
 pub use window::{Axis, Layout, Split, SplitBoundary, Window};
 
 const TERMINAL: &str = "com.superlogical.terminal";
+pub(crate) const MAX_SCROLL_BATCH: usize = 24;
 const MAX_SNAPSHOT: usize = 4 * 1024 * 1024;
 // Rex 1.0.1 is the first stable build on which we verify keyed creation.
 const KEYED_CREATION_REVISION: u64 = 31;
@@ -458,7 +459,7 @@ impl Backend {
         let rows = size["rows"].as_u64().context("Missing terminal rows")?;
         ensure!(
             (1..=500).contains(&columns) && (1..=250).contains(&rows),
-            "Terminal exceeds prototype limit (500 x 250)"
+            "Terminal size must be between 1 × 1 and 500 × 250"
         );
         let reply = self
             .terminal_call(
@@ -478,7 +479,7 @@ impl Backend {
             loop {
                 ensure!(
                     vt.len() < MAX_SNAPSHOT,
-                    "Terminal snapshot exceeds prototype's 4 MiB limit"
+                    "Terminal snapshot exceeds Collie’s 4 MiB limit"
                 );
                 let chunk = self
                     .terminal_call(
@@ -495,7 +496,7 @@ impl Backend {
                 vt.push_str(data);
                 ensure!(
                     vt.len() <= MAX_SNAPSHOT,
-                    "Terminal snapshot exceeds prototype's 4 MiB limit"
+                    "Terminal snapshot exceeds Collie’s 4 MiB limit"
                 );
                 if chunk["eof"] == true {
                     break;
@@ -537,7 +538,7 @@ impl Backend {
         });
         // Rex reports one mouse wheel notch to the program per event. These
         // events are identical, so their replies can share one transport round trip.
-        let events = (0..lines.unsigned_abs().min(24))
+        let events = (0..lines.unsigned_abs().min(MAX_SCROLL_BATCH))
             .map(|_| ("block.event", payload.clone()))
             .collect();
         for result in self.control.independent_batch(events).await? {

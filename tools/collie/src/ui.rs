@@ -183,6 +183,8 @@ pub(super) fn relative_age(at: u64, now: u64) -> Option<String> {
     const HOUR: u64 = 60 * MINUTE;
     const DAY: u64 = 24 * HOUR;
     const WEEK: u64 = 7 * DAY;
+    const YEAR: u64 = 365 * DAY;
+    const MONTH: u64 = YEAR / 12;
 
     let elapsed = now.saturating_sub(at);
     Some(match elapsed {
@@ -190,7 +192,9 @@ pub(super) fn relative_age(at: u64, now: u64) -> Option<String> {
         _ if elapsed < HOUR => format!("{}m", elapsed / MINUTE),
         _ if elapsed < 2 * DAY => format!("{}h", elapsed / HOUR),
         _ if elapsed < 3 * WEEK => format!("{}d", elapsed / DAY),
-        _ => format!("{}w", elapsed / WEEK),
+        _ if elapsed < 2 * MONTH => format!("{}w", elapsed / WEEK),
+        _ if elapsed < YEAR => format!("{}mo", elapsed / MONTH),
+        _ => format!("{}y", elapsed / YEAR),
     })
 }
 
@@ -205,6 +209,11 @@ fn relative_age_keeps_short_units_until_the_display_boundary() {
         (172_800, "2d"),
         (1_814_399, "20d"),
         (1_814_400, "3w"),
+        (60 * 86_400, "8w"),
+        (61 * 86_400, "2mo"),
+        (364 * 86_400, "11mo"),
+        (365 * 86_400, "1y"),
+        (730 * 86_400, "2y"),
     ] {
         assert_eq!(relative_age(1, elapsed + 1).as_deref(), Some(expected));
     }
@@ -635,10 +644,20 @@ fn dialog_layer(key: &str, [left, top, width, height]: [f32; 4]) -> El {
         .size(width, height)
 }
 
+const SEARCH_BOTTOM: f32 = 8.0;
+
+fn search_top(height: f32) -> f32 {
+    (height * 0.1).clamp(16.0, 76.0)
+}
+
+pub(super) fn search_height(height: f32) -> f32 {
+    height - search_top(height) - SEARCH_BOTTOM
+}
+
 pub(super) fn search_overlay(key: &str, bounds: [f32; 4]) -> El {
     dialog_layer(key, bounds)
-        .pt((bounds[3] * 0.1).clamp(16.0, 76.0))
-        .pb(8.0)
+        .pt(search_top(bounds[3]))
+        .pb(SEARCH_BOTTOM)
         .items_center()
 }
 
@@ -683,6 +702,7 @@ fn dialog_layers(s: &State, bounds: [f32; 4], touch: bool, reduced: bool) -> Vec
     push(crate::task_cleanup_ui::view(s, bounds, touch), DIM);
     push(crate::archive_retention_ui::view(s, bounds, touch), DIM);
     push(crate::usage_ui::view(s, bounds, touch), DIM);
+    push(crate::terminal::composer::retry::dialog(s, bounds, touch), DIM);
     layers
 }
 
@@ -968,6 +988,7 @@ fn terminal_footer(s: &State, short_landscape: bool, touch: bool, touch_entry: b
             .map_or_else(|| "Shared terminal".to_owned(), |size| format!("Shared {size}"));
         Some(shared.as_str())
     } else if frame.is_none()
+        && crate::terminal::last_screen(s).is_none()
         && s.snapshot.selected.is_some()
         && matches!(s.snapshot.connection, Connection::Online(_))
         && s.snapshot.terminal_error.is_none()
@@ -1287,7 +1308,7 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
                 tx.request_poll();
             }
             crate::terminal::cursor::window_focus(s, focused, tx);
-            if focused && s.command.inspecting_pulls() {
+            if focused && s.inspecting_pulls() {
                 tx.wake_after(Duration::ZERO);
             }
         })
@@ -1771,6 +1792,9 @@ fn app(
             compact_header,
             narrow_header,
         )))
+        .children((!touch_controls && !compact_header).then(|| {
+            crate::usage_ui::button().h(28.0).help("Check agent account limits")
+        }))
         .child(header_action(
             crate::command_ui::finder_button().preserve_focus_on_press(cfg!(target_os = "android")),
         ))
@@ -1800,16 +1824,14 @@ fn app(
             .children(crate::epic_ui::panels_menu(s, touch_controls));
     }
     if s.today.open {
-        let model = crate::command_ui::Catalog::new(s);
-        let session = selected_terminal(s).map(|(session, _)| session);
         return workspace_page(
             s, (mobile_navigation || !panes_in_header).then_some(header),
             crate::today_ui::view(
                 s,
-                terminal_workspace(
+                || terminal_workspace(
                     s,
-                    session,
-                    &model,
+                    selected_terminal(s).map(|(session, _)| session),
+                    &crate::command_ui::Catalog::new(s),
                     None,
                     terminal_touch_entry,
                     touch_controls,
@@ -2070,7 +2092,10 @@ fn touch_workspace(
             .transition(rune::Transition::offset(slide, 0.0).fade_last(0.01))
             .transition_motion(settle, leave)
             .child(
+                // The drawer owns the slide. instant_changes covers descendants,
+                // but this wrapper would still get Rune's own entrance fade.
                 col().w_full().grow(1.0).min_h(0.0).instant_changes()
+                    .transition(rune::Transition::none())
                     .child(header)
                     .child(divider())
                     .children((navigation_in_drawer && drawer == Drawer::Sessions && !tight_epic_search)
@@ -2486,7 +2511,27 @@ pub(crate) fn compact_composer(
             terminal::compact_key(s, review, Key::Enter.into(), tx);
             return;
         }
-        terminal::composer::submit(s, review, &submit_target, tx);
+        let serial = s.review_agent_route().map(|route| route.serial);
+        let selection = s.snapshot.selection_ack;
+        let dest = terminal::composer::Destination {
+            review,
+            target: submit_target.clone(),
+            focus: input_key,
+            valid: Box::new(move |s, expected| {
+                if review {
+                    s.review_agent_route().is_some_and(|route| {
+                        &route.target == expected && Some(route.serial) == serial
+                    })
+                } else {
+                    s.snapshot.selected.as_ref() == Some(expected)
+                        && s.snapshot.selection_ack == selection
+                }
+            }),
+        };
+        terminal::composer::submit(s, dest, tx);
+        if s.retry_send.is_some() {
+            return;
+        }
         if expanded && terminal::composer::sending(s, review, &submit_target) {
             close_expanded_terminal_draft(s, tx);
         }
@@ -2559,7 +2604,7 @@ pub(crate) fn compact_composer(
     let can_send = if review {
         s.review_agent_route().is_some_and(|route| &route.target == target)
     } else {
-        matches!(s.snapshot.connection, Connection::Online(_))
+        terminal::transport_ready(s)
     };
     let send = with_availability(send, can_send);
     let grow = phone_height.filter(|height| *height >= 200.0 && !keys_open && !ready);

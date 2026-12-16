@@ -7,6 +7,16 @@ import sqlite3
 VERSION = 11
 
 
+def checked_version(db):
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version > VERSION:
+        raise ValueError(
+            f"HQ database version {version} is newer than supported version {VERSION}. "
+            "Update Collie HQ and its modules before using this database."
+        )
+    return version
+
+
 def apply(db, script):
     pending = ""
     for line in script.splitlines(keepends=True):

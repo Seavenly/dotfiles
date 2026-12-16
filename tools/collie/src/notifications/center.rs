@@ -16,7 +16,7 @@ const LIST: &str = "notification-list";
 const QUERY: &str = "notification-query";
 const SEARCH: &str = "notification-search";
 
-fn begin_search(s: &mut State, tx: &mut Tx) {
+pub(super) fn begin_search(s: &mut State, tx: &mut Tx) {
     s.notification_search
         .get_or_insert_with(|| rune::TextEdit::new(""));
     tx.focus_when_shown(QUERY, tx.by_keys());
@@ -77,28 +77,33 @@ fn search_bar(query: &rune::TextEdit, height: f32) -> El {
         .child(chrome_button("notification-search-done", "Done", false, end_search).h(height))
 }
 
-fn matches_query(query: &str, event: &Notification) -> bool {
+fn matches_query(s: &State, query: &str, event: &Notification) -> bool {
     if query.trim().is_empty() {
         return true;
     }
     let title = event.title.to_lowercase();
     let body = event.body.to_lowercase();
+    let server = super::server_name(s, event).unwrap_or_default().to_lowercase();
     query
         .to_lowercase()
         .split_whitespace()
-        .all(|term| title.contains(term) || body.contains(term) || event.source.contains(term))
+        .all(|term| title.contains(term) || body.contains(term) || event.source.contains(term) || server.contains(term))
 }
 
 pub(super) fn agent_request(event: &Notification) -> bool {
     event.source == "agent" && event.question.is_some()
 }
 
+fn matches_search(s: &State, event: &Notification) -> bool {
+    s.notification_search
+        .as_ref()
+        .is_none_or(|query| matches_query(s, &query.text, event))
+}
+
 fn in_scope(s: &State, event: &Notification) -> bool {
     (s.show_dismissed || event.dismissed.is_none())
         && (!s.notification_needs_you || agent_request(event))
-        && s.notification_search
-            .as_ref()
-            .is_none_or(|query| matches_query(&query.text, event))
+        && matches_search(s, event)
 }
 
 fn visible(s: &State) -> impl Iterator<Item = &Notification> {
@@ -165,7 +170,7 @@ pub(crate) fn sync_focus(s: &State, next: &[Notification], tx: &mut Tx) {
     if let Some(neighbor) = neighbor {
         focus_item(tx, neighbor);
     } else {
-        tx.focus("notification-filter", false);
+        tx.focus(if s.notification_search.is_some() { QUERY } else { "notification-filter" }, false);
     }
 }
 
@@ -225,8 +230,21 @@ fn live_terminal<'a>(s: &'a State, event: &'a Notification) -> Option<&'a Target
     Some(target)
 }
 
+// A day or edition belongs to its originating HQ. An explicit PR link
+// includes enough information to open it in the primary Review workspace.
+fn needs_primary(s: &State, event: &Notification) -> bool {
+    collie::server_id::server_of(&event.id) != crate::servers::primary(s)
+        && match event.source.as_str() {
+            "engineering" => true,
+            "today" => event.target.is_none(),
+            "review" => event.pr.is_none(),
+            _ => false,
+        }
+}
+
 fn destination(s: &State, event: &Notification, route: Route) -> Option<Destination> {
     match route {
+        Route::Today | Route::Review if needs_primary(s, event) => None,
         Route::Agent => {
             let Some(target) = live_terminal(s, event) else {
                 return event
@@ -475,7 +493,7 @@ fn dismiss(s: &mut State, tx: &mut Tx, id: &str) {
     if let Some(neighbor) = neighbor {
         focus_item(tx, &neighbor);
     } else {
-        tx.focus("notification-filter", false);
+        tx.focus(if s.notification_search.is_some() { QUERY } else { "notification-filter" }, false);
     }
 }
 
@@ -662,8 +680,11 @@ fn event_row(s: &State, event: &Notification, now: u64, control_height: f32) -> 
         _ => "HQ",
     };
     let can_open = primary(s, event).is_some();
-    let mut status = String::from(source);
-    if event.agent_archived_at.is_some() {
+    let host = super::server_name(s, event);
+    let mut status = host.map_or_else(|| source.to_owned(), |name| format!("{name} · {source}"));
+    if needs_primary(s, event) {
+        status.push_str(" · Make this server primary to open");
+    } else if event.agent_archived_at.is_some() {
         status.push_str(" · Archived");
     } else if !can_open {
         status.push_str(" · No action");
@@ -671,6 +692,18 @@ fn event_row(s: &State, event: &Notification, now: u64, control_height: f32) -> 
     if !unread {
         status.push_str(" · Dismissed");
     }
+    let metadata = label(&status)
+        .font(crate::ui::type_scale::metadata())
+        .help_when_truncated(&status);
+    let footer = if host.is_some() && control_height >= 44.0 {
+        col().w_full().gap(2.0)
+            .child(metadata.wrap())
+            .child(actions.w_full().flex_wrap())
+    } else {
+        row().w_full().min_w(0.0).gap(6.0).items_center()
+            .child(metadata.truncate().grow(1.0).min_w(0.0))
+            .child(actions)
+    };
     let row = col()
         .key(row_key(&event.id))
         .w_full()
@@ -680,7 +713,7 @@ fn event_row(s: &State, event: &Notification, now: u64, control_height: f32) -> 
         .py(7.0)
         .radius(6.0)
         .focusable(true)
-        .label(&event.title)
+        .label(host.map_or_else(|| event.title.clone(), |name| format!("{} · {name}", event.title)))
         .focus_ring(1.0, -1.0, color(theme::LINK))
         .fill(color(if unread { theme::PANEL } else { theme::FIELD }))
         .child(
@@ -726,21 +759,7 @@ fn event_row(s: &State, event: &Notification, now: u64, control_height: f32) -> 
             event_detail(&event.source, &event.title, &event.body)
                 .map(|body| label(body).wrap().max_lines(2).help_when_truncated(body)),
         )
-        .child(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .gap(6.0)
-                .items_center()
-                .child(
-                    label(status)
-                        .font(crate::ui::type_scale::metadata())
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                )
-                .child(actions),
-        );
+        .child(footer);
     if can_open {
         let id = event.id.clone();
         row.role("button")
@@ -765,18 +784,29 @@ pub(crate) fn view(
     let searching = s.notification_search.is_some();
     let short = touch && available <= 300.0;
     let control_height = if touch { 44.0 } else { 28.0 };
-    let unread = s
-        .attention
-        .notifications
-        .iter()
-        .filter(|event| event.dismissed.is_none())
-        .count();
-    let requests = s
-        .attention
-        .notifications
-        .iter()
-        .filter(|event| event.dismissed.is_none() && agent_request(event))
-        .count();
+    // Count both scopes against the current search and History selection.
+    // Keep the unread count separate for the bulk action.
+    let mut indices = Vec::new();
+    let (mut unread, mut dismissed, mut all, mut requests) = (0, 0, 0, 0usize);
+    for (index, event) in s.attention.notifications.iter().enumerate() {
+        if !matches_search(s, event) {
+            continue;
+        }
+        if event.dismissed.is_some() {
+            dismissed += 1;
+            if !s.show_dismissed {
+                continue;
+            }
+        } else {
+            unread += 1;
+        }
+        all += 1;
+        let request = agent_request(event);
+        requests += usize::from(request);
+        if !s.notification_needs_you || request {
+            indices.push(index);
+        }
+    }
     let scopes = row()
         .key("notification-scopes")
         .w_full()
@@ -786,7 +816,7 @@ pub(crate) fn view(
         .child(
             chrome_button(
                 "notification-all",
-                &format!("All · {unread}"),
+                &format!("All · {all}"),
                 !s.notification_needs_you,
                 |s, tx| select_scope(s, tx, false),
             )
@@ -819,8 +849,7 @@ pub(crate) fn view(
             .checked(s.show_dismissed)
             .label("Include dismissed notifications")
             .help(format!(
-                "Include {} dismissed notifications",
-                s.attention.notifications.len() - unread
+                "Include {dismissed} dismissed notifications"
             )),
         )
         .children(
@@ -876,13 +905,6 @@ pub(crate) fn view(
         );
     let now = crate::ui::unix_time();
     let mut events = col().key("notification-rows").w_full().gap(5.0);
-    let indices: Vec<_> = s
-        .attention
-        .notifications
-        .iter()
-        .enumerate()
-        .filter_map(|(index, event)| in_scope(s, event).then_some(index))
-        .collect();
     let no_results = indices.is_empty();
     if no_results {
         events = events.child(
@@ -961,6 +983,9 @@ pub(crate) fn view(
         .scroll(ScrollSpec {
             stick_bottom: false,
         });
+    if !searching {
+        list = list.children(super::channel_settings(s));
+    }
     let divider = divider().key("notification-divider");
     let warning = s.hq_error.as_ref().map(|error| {
         label(error)

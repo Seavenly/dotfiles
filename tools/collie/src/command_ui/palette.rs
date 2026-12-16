@@ -36,6 +36,7 @@ const CHORD: Chord = Chord::new(ChordKey::Char(if cfg!(target_os = "macos") {
 .with(ChordMod::Shift);
 
 pub(super) struct Palette {
+    viewport: crate::ui::controls::ListViewport,
     query: TextEdit,
     pub(super) task_query: TextEdit,
     active: Option<&'static str>,
@@ -140,7 +141,9 @@ impl Visit {
             }
             _ => {}
         }
-        if matches!(command, FIND_IN_PATCH | GO_TO_PATCH_FILE | REVIEW_DRAFTS) {
+        if matches!(command, FIND_IN_PATCH | GO_TO_PATCH_FILE | REVIEW_DRAFTS)
+            || command == crate::review_ui::detail_tools::Tool::Native.key()
+        {
             return self.matches_workspace(s);
         }
         if command == ALL_REVIEW_DRAFTS {
@@ -208,9 +211,17 @@ fn available(s: &State, visit: &Visit) -> Vec<Command> {
     commands.push(command(
         "interface-settings",
         "Settings",
-        "interface settings about collie notifications reduce motion appearance theme text size scale panel hints keyboard shortcuts data saver mobile network traffic bandwidth usage",
+        "interface settings about collie notifications reduce motion appearance theme text size scale panel hints keyboard shortcuts",
         super::shortcuts::open_settings,
     ));
+    if s.command.traffic.available() {
+        commands.push(command(
+            "data-usage",
+            "Data usage",
+            "settings data saver mobile network traffic bandwidth metered wifi measure bytes",
+            super::shortcuts::open_data_usage,
+        ));
+    }
     commands.push(command(
         "connection",
         "Servers",
@@ -285,6 +296,20 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
         "Codex Claude quota limit reset",
         crate::usage_ui::open,
     ));
+    if !s.show_notifications && crate::notifications::available(s) {
+        commands.push(command(
+            "notifications",
+            "Open notifications",
+            "alerts inbox requests waits",
+            State::open_notifications,
+        ));
+        commands.push(command(
+            "search-notifications",
+            "Search notifications",
+            "find alerts messages history",
+            crate::notifications::open_search,
+        ));
+    }
     if s.hq_worker.is_some()
         && visit.archive.as_ref().is_some_and(|(id, archived_at)| {
             crate::notifications::undo_identity(s) == Some((id, *archived_at))
@@ -637,12 +662,18 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
             drafts::list_all,
         ));
     }
+    // The patch belongs to the selected PR even if its companion terminal
+    // finishes attaching while the palette is open.
+    use crate::review_ui::detail_tools::Tool;
+    if visit.matches_workspace(s)
+        && let Some(title) = Tool::Native.command_label(s)
+    {
+        commands.push(command(Tool::Native.key(), title, "open git patch pull request", |s, tx| {
+            Tool::Native.run(s, tx)
+        }));
+    }
     if terminal_commands && s.review.open && !s.show_notifications {
-        use crate::review_ui::detail_tools::Tool;
-        let tools: [(Tool, &str, Handler); 10] = [
-            (Tool::Native, "open git patch pull request", |s, tx| {
-                Tool::Native.run(s, tx)
-            }),
+        let tools: [(Tool, &str, Handler); 9] = [
             (Tool::Tuicr, "open focus review terminal diff", |s, tx| {
                 Tool::Tuicr.run(s, tx)
             }),
@@ -678,10 +709,10 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
                 .map(|title| command(tool.key(), title, terms, run))
         }));
     }
-    if terminal_commands && s.today.open && !s.show_notifications {
+    if terminal_commands && !s.show_notifications {
         use crate::today_ui::BriefAction;
         let actions: [(BriefAction, &str, Handler); 4] = [
-            (BriefAction::Engineering, "today industry AI models news tools", |s, tx| {
+            (BriefAction::Engineering, "today industry AI models news tools software career", |s, tx| {
                 BriefAction::Engineering.run(s, tx)
             }),
             (BriefAction::Refresh, "today reload notes date", |s, tx| {
@@ -1043,6 +1074,7 @@ pub(super) fn open(s: &mut State, tx: &mut Tx, origin: SearchOrigin) -> bool {
     s.command.palette_activation = None;
     let visit = Visit::capture(s, origin.key());
     s.command.palette = Some(Palette {
+        viewport: Default::default(),
         query: TextEdit::new(""),
         task_query: TextEdit::new(""),
         active: None,
@@ -1118,11 +1150,18 @@ fn result_key(id: &str) -> String {
     format!("palette-command/{id}")
 }
 
+fn query_changed(s: &mut State, tx: &mut Tx) {
+    if let Some(palette) = &mut s.command.palette {
+        palette.active = None;
+    }
+    tx.scroll_to_instant(RESULTS, 0.0, 0.0);
+}
+
 fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if key(s, event, tx) || leader::consume_text_repeat(s, event, tx, b':') {
         return true;
     }
-    if event.mods != Default::default() || !matches!(event.key, Key::Up | Key::Down | Key::Enter) {
+    if event.mods != Default::default() || !matches!(event.key, Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Enter) {
         return false;
     }
     let Some(palette) = s.command.palette.as_ref() else {
@@ -1137,21 +1176,11 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                     choose(s, options[current].id, tx);
                 }
             }
-            Key::Up | Key::Down => {
-                let delta = if event.key == Key::Up {
-                    options.len() - 1
-                } else {
-                    1
-                };
+            Key::Up | Key::Down | Key::PageUp | Key::PageDown => {
+                let down = matches!(event.key, Key::Down | Key::PageDown);
                 let next = current.map_or_else(
-                    || {
-                        if event.key == Key::Up {
-                            options.len() - 1
-                        } else {
-                            0
-                        }
-                    },
-                    |index| (index + delta) % options.len(),
+                    || if down { 0 } else { options.len() - 1 },
+                    |index| palette.viewport.next(&event.key, down, index, options.len()),
                 );
                 let next = options[next].id;
                 if let Some(palette) = &mut s.command.palette {
@@ -1242,6 +1271,7 @@ fn result(
     destination: Option<(&str, f32)>,
     current_appearance: bool,
     height: f32,
+    compact: bool,
 ) -> El {
     let row = crate::ui::controls::search_result(selected, height)
         .key(result_key(command.id))
@@ -1278,7 +1308,11 @@ fn result(
                 }),
         );
     if let Some(binding) = binding {
-        row.shortcut_hint(&binding).child(
+        let row = row.shortcut_hint(&binding);
+        if compact {
+            return row;
+        }
+        row.child(
             text(&binding)
                 .key(format!("palette-hint/{}", command.id))
                 .font(crate::ui::type_scale::metadata())
@@ -1298,34 +1332,46 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     let options = matches(s, palette);
     let active = palette.index(&options);
     let row_height = if touch { 44.0 } else { ROW_HEIGHT };
+    let compact = touch && dialog_width < 360.0;
     let mut query = crate::ui::controls::search_input(
         &palette.query,
         INPUT,
         "Search commands",
         RESULTS,
-        "Search commands…",
+        if compact { "Commands…" } else { "Search commands…" },
     )
     .on_edit(|s: &mut State| &mut s.command.palette.as_mut().expect("palette is open").query)
     .on_input_key(input_key)
-    .on_input_change(|s: &mut State, tx| {
-        if let Some(palette) = &mut s.command.palette {
-            palette.active = None;
-        }
-        tx.scroll_to_instant(RESULTS, 0.0, 0.0);
-    });
+    .on_input_change(query_changed);
     if let Some(active) = active {
         query = query.active_descendant(result_key(options[active].id));
     }
+    let clear = (!palette.query.text.is_empty()).then(|| {
+        crate::ui::controls::clear_search("palette-clear", INPUT, touch, |s, tx| {
+            if let Some(palette) = &mut s.command.palette {
+                palette.query.clear();
+                query_changed(s, tx);
+            }
+        })
+    });
     let search = crate::ui::controls::search_bar(
         query,
+        clear,
         chrome_button("palette-tasks", "Tasks", false, tasks),
         chrome_button("palette-close", "Close", false, close),
         touch,
         dialog_width,
     );
     let origin_changed = !palette.visit.matches_view(s);
-    let rows = ((height - if origin_changed { 224.0 } else { 188.0 }) / row_height).clamp(3.0, 8.0)
-        as usize;
+    let rows = if touch && !origin_changed {
+        // Leave room for the search bar, divider and list padding. Avoid a
+        // sliver of a third row when the keyboard leaves room for two.
+        ((crate::ui::search_height(height) - 50.0 - 1.0 - 12.0) / row_height)
+            .clamp(1.0, 8.0) as usize
+    } else {
+        ((height - if origin_changed { 224.0 } else { 188.0 }) / row_height)
+            .clamp(3.0, 8.0) as usize
+    };
     let mut results = col().w_full().padding(6.0);
     if options.is_empty() {
         results = results.child(
@@ -1352,6 +1398,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                 destination,
                 command.appearance() == current_theme,
                 row_height,
+                compact,
             )
         }));
     }
@@ -1378,6 +1425,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                     .children((!origin_changed || !options.is_empty()).then(|| {
                         col()
                             .key(RESULTS)
+                            .on_scroll_offset(palette.viewport.observe())
                             .role("listbox")
                             .label("Available commands")
                             .focus_group()

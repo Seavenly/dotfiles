@@ -23,6 +23,9 @@ pub struct ServerStatus {
 
 struct Server {
     motion: Mutex<motion::Tail>,
+    // Record failed enqueue attempts separately from transport failures.
+    // No input, targets or per-event log survives the attempt.
+    queue_full: Mutex<Option<(std::time::Instant, u32)>>,
     id: String,
     tx: mpsc::Sender<Envelope>,
     shared: Arc<Mutex<Published>>,
@@ -75,6 +78,7 @@ impl Server {
             id: id.into(),
             tx,
             motion: Mutex::default(),
+            queue_full: Mutex::default(),
             shared,
             focus,
             _shutdown: shutdown,
@@ -119,7 +123,19 @@ impl Server {
         };
         self.tx
             .try_send(Envelope { epoch, command })
-            .map_err(|e| anyhow::anyhow!("Action was not sent: {e}"))
+            .map_err(|error| match error {
+                mpsc::error::TrySendError::Full(_) => {
+                    let mut last = self.queue_full.lock().unwrap();
+                    let count = last.map_or(1, |(_, count)| count.saturating_add(1));
+                    *last = Some((std::time::Instant::now(), count));
+                    anyhow::anyhow!(
+                        "Action was not sent. Collie’s queue is full. Try again in a moment."
+                    )
+                }
+                mpsc::error::TrySendError::Closed(_) => {
+                    anyhow::anyhow!("Action was not sent. Reconnect to Rex and try again.")
+                }
+            })
     }
 }
 
@@ -259,14 +275,14 @@ impl Worker {
     }
 
     #[cfg(feature = "android-client")]
-    pub(crate) fn add_ssh(
+    pub(crate) fn attach_ssh(
         &self,
         id: &str,
         profile: crate::android_ssh::SshProfile,
         identity: crate::android_ssh::Identity,
-        selected: Option<Target>,
-    ) -> Result<()> {
-        self.add(Source::Ssh(profile, identity), id, selected)
+    ) -> Result<watch::Receiver<Arc<[Session]>>> {
+        self.add(Source::Ssh(profile, identity), id, None)?;
+        self.alert_catalog_for(id).context("Rex server was disconnected")
     }
 
     fn add(&self, source: Source, id: &str, mut selected: Option<Target>) -> Result<()> {
@@ -330,6 +346,12 @@ impl Worker {
         Ok(())
     }
 
+    pub fn retry_server(&self, id: &str) -> Result<()> {
+        let pool = self.servers.lock().unwrap();
+        pool.find(id)?.shared.lock().unwrap().retry.notify_waiters();
+        Ok(())
+    }
+
     pub fn reconnect_server(&self, id: &str) -> Result<()> {
         let pool = self.servers.lock().unwrap();
         let server = pool.find(id)?;
@@ -356,6 +378,13 @@ impl Worker {
         Some((reason, at.elapsed(), count))
     }
 
+    pub fn last_queue_full(&self, id: &str) -> Option<(Duration, u32)> {
+        let pool = self.servers.lock().unwrap();
+        let server = pool.find(id).ok()?;
+        let (at, count) = (*server.queue_full.lock().unwrap())?;
+        Some((at.elapsed(), count))
+    }
+
     pub fn server_statuses(&self) -> Vec<ServerStatus> {
         self.servers
             .lock()
@@ -367,7 +396,7 @@ impl Worker {
     }
 
     // The Android service consumes raw IDs with a separate server identity.
-    #[cfg(all(target_os = "android", collie_webview))]
+    #[cfg(feature = "android-client")]
     pub(crate) fn alert_catalog_for(&self, id: &str) -> Option<watch::Receiver<Arc<[Session]>>> {
         let pool = self.servers.lock().unwrap();
         Some(
@@ -476,3 +505,32 @@ impl Worker {
 
 #[cfg(all(test, feature = "client"))]
 mod live;
+
+#[cfg(all(test, feature = "android-client", not(target_os = "android")))]
+#[test]
+fn ssh_alerts_reuse_attached_rex() -> Result<()> {
+    use crate::android_ssh::{Identity, SshProfile};
+    let worker = Worker::empty(|| {}, None);
+    let identity = Identity::generate()?;
+    let profile = SshProfile {
+        host: "127.0.0.1".into(),
+        port: 0,
+        user: "fixture".into(),
+        socket: "/unused".into(),
+        fingerprint: String::new(),
+    };
+    for id in ["", "other"] {
+        let catalog = worker.attach_ssh(id, profile.clone(), identity.clone())?;
+        // HQ retries must subscribe to the original Rex catalog, even when repeated.
+        for _ in 0..2 {
+            let retry = worker.alert_catalog_for(id).context("Missing alert catalog")?;
+            assert!(catalog.same_channel(&retry));
+        }
+        assert!(worker.attach_ssh(id, profile.clone(), identity.clone()).is_err());
+    }
+    assert_eq!(worker.server_statuses().len(), 2);
+    worker.remove_server("other")?;
+    assert!(worker.alert_catalog_for("other").is_none());
+    assert!(worker.alert_catalog_for("").is_some());
+    Ok(())
+}

@@ -306,16 +306,20 @@ os.read(0, 4096)
                 terminal("Touch wheel fixture", shlex.join(
                     [sys.executable, "-c", receiver, direction, last_transcript_row]))
                 env["COLLIE_TERMINAL_INPUT_PROOF"] = mode
-            elif mode == "file-upload":
-                picked = root / "Fold recording.mp4"
-                picked.write_bytes(bytes(range(256)) * 700)
+            elif mode in ("file-upload", "image-upload"):
+                if mode == "image-upload":
+                    picked = root / "Fold screenshot.png"
+                    picked.write_bytes((Path(__file__).resolve().parents[1] / "assets/icon.png").read_bytes())
+                else:
+                    picked = root / "Fold recording.mp4"
+                    picked.write_bytes(bytes(range(256)) * 700)
                 receipt = root / "upload-receipt"
                 terminal("Upload fixture", shlex.join([
                     "/bin/sh", "-c",
                     'printf "TERMINAL_INPUT_READY\\n"; IFS= read -r path; printf "%s" "$path" > "$1"; exec /bin/cat',
                     "sh", str(receipt),
                 ]))
-                env.update(COLLIE_TERMINAL_INPUT_PROOF=mode, COLLIE_UPLOAD_FIXTURE=str(picked),
+                env.update(COLLIE_TERMINAL_INPUT_PROOF="file-upload", COLLIE_UPLOAD_FIXTURE=str(picked),
                            COLLIE_UPLOAD_RECEIPT=str(receipt))
             elif mode in ("wheel", "wheel-momentum", "touch-latency", "touch-history-flick", "focus", "shared", "full-screen", "mouse-tracking", "copy", "render-cost", "paced-echo", "pan", "unfold", "search", "cursor", "font", "palette", "menu-overlays"):
                 if mode in ("full-screen", "mouse-tracking"):
@@ -513,12 +517,12 @@ while key := os.read(0, 1):
                 actual = received[received.index(settled[0]):]
                 assert actual == settled, f"Unexpected live terminal reflow: {actual}, expected {settled}"
                 print("PASS live terminal columns", " → ".join(actual))
-            if mode == "file-upload":
+            if mode in ("file-upload", "image-upload"):
                 args = shlex.split(receipt.read_text())
                 assert len(args) == 1, args
                 uploaded = Path(args[0])
                 assert uploaded.is_absolute() and uploaded.read_bytes() == picked.read_bytes()
-                print("PASS terminal upload preserves the exact binary recording")
+                print("PASS terminal upload preserves the exact selected file")
             if mode == "journal":
                 summary = Path(__file__).with_name("journal-summary.py")
                 exported = subprocess.check_output([sys.executable, str(summary), "--json"],

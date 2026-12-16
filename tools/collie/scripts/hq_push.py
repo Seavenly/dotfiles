@@ -15,6 +15,8 @@ import hq_notifications
 LEASE = 30 * 86400
 TTL = 600
 
+delivery = logging.getLogger("collie.push")
+
 
 def enable_previews(db):
     db.execute("""CREATE TABLE IF NOT EXISTS push_previews(
@@ -171,9 +173,11 @@ class Push:
                             for key in latest.keys() - previous.keys():
                                 at, title = latest[key]
                                 if at >= now - TTL:
-                                    for device in self.devices(now):
-                                        if device["registered"] <= at:
-                                            pending[(device["binding"], key)] = (now, 0, at, title)
+                                    eligible = [d for d in self.devices(now) if d["registered"] <= at]
+                                    if not eligible:
+                                        delivery.info("Push skipped: no eligible registration")
+                                    for device in eligible:
+                                        pending[(device["binding"], key)] = (now, 0, at, title)
                         previous, version = latest, current
                     if pending:
                         self.flush(previous, pending, now)
@@ -194,6 +198,10 @@ class Push:
                             db.execute("DELETE FROM devices WHERE binding=? AND token=?",
                                        (binding, devices[binding]["token"]))
                         devices.pop(binding)
+                        delivery.info("FCM retired an unregistered device")
+                    else:
+                        kind = "completion" if key.startswith("done-") else "activity"
+                        delivery.info("FCM accepted %s on attempt %d", kind, attempts + 1)
                     del pending[pair]
                 except Exception:
                     # Credentials, registration tokens and message contents must not reach logs.
@@ -207,5 +215,9 @@ def start(root):
         return None
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     push = Push(root, *sender(filename))
+    # Scope informational logs to delivery outcomes only. Never log payloads or tokens.
+    if not delivery.hasHandlers():
+        delivery.addHandler(logging.StreamHandler())
+    delivery.setLevel(logging.INFO)
     threading.Thread(target=push.run, daemon=True, name="collie-push").start()
     return push

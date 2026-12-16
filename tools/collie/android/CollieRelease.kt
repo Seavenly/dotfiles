@@ -40,7 +40,21 @@ internal data class CollieRelease(
         }
     }
 
-    private fun verifyApkBytes(input: InputStream, output: OutputStream, onProgress: (Long) -> Unit) {
+    // Record identity only after verifying the package, signer and saved bytes.
+    // Compression is a transport detail and may change between checks.
+    val savedKey get() = "$version/$code/$bytes/$digest"
+
+    fun matchesSaved(key: String?, input: InputStream): Boolean {
+        if (savedKey != key) return false
+        return try {
+            verifyApkBytes(input, null) {}
+            true
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+    }
+
+    private fun verifyApkBytes(input: InputStream, output: OutputStream?, onProgress: (Long) -> Unit) {
         val sha256 = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(64 * 1024)
         var remaining = bytes
@@ -50,7 +64,7 @@ internal data class CollieRelease(
             remaining -= read
             require(remaining >= 0) { "The download exceeds the release size." }
             sha256.update(buffer, 0, read)
-            output.write(buffer, 0, read)
+            output?.write(buffer, 0, read)
             onProgress(bytes - remaining)
         }
         require(remaining == 0L) { "The download ended before the APK was complete." }
@@ -64,8 +78,32 @@ internal data class CollieRelease(
     }
 }
 
+// Keep the verified file private until the user-approved export succeeds.
+internal class VerifiedUpdate(private val apk: File, val release: CollieRelease) {
+    val filename get() = "Collie-${release.version}.apk"
+
+    fun discard() { apk.delete() }
+
+    fun save(
+        open: () -> OutputStream?,
+        publish: () -> Unit = {},
+        rollback: () -> Unit = {},
+    ) {
+        try {
+            val output = open() ?: error("Couldn’t open the update destination.")
+            output.use { release.stageApk(apk, it) }
+            publish()
+        } catch (error: Throwable) {
+            runCatching { rollback() }
+            throw error
+        } finally {
+            discard()
+        }
+    }
+}
+
 // The private cache contains the uncompressed APK. Verify the exact bytes
-// written to the installer again before the session can be committed.
+// written to Downloads again before making the file visible.
 internal fun CollieRelease.stageApk(apk: File, output: OutputStream) {
     check(apk.length() == bytes) { "The cached update is incomplete." }
     apk.inputStream().use { copy(gzipBytes = null).verifyAndCopy(it, output) }

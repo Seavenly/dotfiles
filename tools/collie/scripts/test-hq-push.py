@@ -55,7 +55,9 @@ class PushTests(unittest.TestCase):
         at, title = events[event]
         pair = (self.data["binding"], event)
         pending = {pair: (at, 0, at, title)}
-        self.push.flush(events, pending, at)
+        with self.assertLogs("collie.push", level="INFO") as logs:
+            self.push.flush(events, pending, at)
+        self.assertEqual(logs.output, ["INFO:collie.push:FCM accepted completion on attempt 1"])
         self.assertFalse(pending)
         message = self.sent[0]["message"]
         self.assertNotIn("notification", message)

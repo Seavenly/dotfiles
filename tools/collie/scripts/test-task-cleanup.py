@@ -17,6 +17,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import uuid4
 import fixture_login
+from fixture_host import fixture_host
 
 
 def stop(process):
@@ -55,6 +56,7 @@ def run(root, stack, binary=None, output=None):
 
     fixture_bin = root / "bin"
     fixture_bin.mkdir()
+    env["MISE_DATA_DIR"] = str(root / "mise")
     env["PATH"] = f"{fixture_bin}{os.pathsep}{env['PATH']}"
     fixture_login.keep_path(env, root / "login-profile")
     tuicr = fixture_bin / "tuicr-reviews"
@@ -202,12 +204,13 @@ else:
     }})
     other_session, (other,) = space("Another task", pane(alias, "Terminal in the same checkout"))
     main_session, (main_block,) = space("Protected main", pane(main, "Main checkout"))
-    host = [sys.executable, str(Path(__file__).with_name("hq-host.py"))]
+    scripts = Path(__file__).resolve().parent
+    host = [sys.executable, str(fixture_host(scripts, root))]
     clock = root / "archive-clock" if os.environ.get("COLLIE_TEST_ARCHIVE_GENERATION") else None
     service_command = host
     if clock is not None:
         env["HQ_TEST_ARCHIVE_CLOCK"] = str(clock)
-        env["PYTHONPATH"] = str(Path(host[1]).parent)
+        env["PYTHONPATH"] = str(scripts)
         service_command = [host[0], "-c", """
 import os, runpy, sys, time
 from pathlib import Path

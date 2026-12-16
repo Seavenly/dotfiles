@@ -20,7 +20,7 @@ pub enum SelectionEvent {
     Cancel,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Pointer {
     /// Position in points relative to the top-left cell of the grid.
     pub x: f32,

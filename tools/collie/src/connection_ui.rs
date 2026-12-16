@@ -16,6 +16,7 @@ pub(super) struct View {
     pub open: bool,
     copied: bool,
     from_settings: bool,
+    server_origin: manager::ServerOrigin,
     device: Option<DeviceActions>,
     page: manager::Page,
     form: Option<Box<form::Form>>,
@@ -23,7 +24,7 @@ pub(super) struct View {
 }
 
 struct DeviceActions {
-    update: fn(&mut State, &mut Tx),
+    update: fn(&mut State) -> anyhow::Result<()>,
     server: fn(&mut State, &mut Tx),
 }
 
@@ -31,7 +32,7 @@ struct DeviceActions {
 pub(crate) fn preview_device_actions(s: &mut State) {
     assert!(s.demo && s.connection_details.open);
     s.connection_details.device = Some(DeviceActions {
-        update: |_, _| panic!("Unexpected install request in layout check"),
+        update: |_| anyhow::bail!("Update connection unavailable"),
         server: |_, _| panic!("Unexpected profile edit in layout check"),
     });
 }
@@ -78,6 +79,12 @@ fn status(s: &State) -> (&'static str, &'static str) {
     }
 }
 
+pub(crate) fn active_details(s: &mut State, tx: &mut Tx) {
+    let id = servers::active(s);
+    open(s, tx);
+    manager::details(s, &id, tx);
+}
+
 pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     s.take_active_menu_trigger();
     s.connection_details = View {
@@ -85,7 +92,7 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
         page: manager::Page::List,
         #[cfg(all(target_os = "android", feature = "android-client"))]
         device: Some(DeviceActions {
-            update: check_updates,
+            update: crate::android_connection::check_for_updates,
             // The Android editor replaces the whole workspace. Keep this page
             // mounted in state so Back returns to the original server.
             server: |s, _| crate::android_connection::edit(s),
@@ -97,6 +104,14 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     #[cfg(collie_webview)]
     crate::local_html::sync_cover(s);
     tx.focus("connection-close", tx.by_keys());
+}
+
+pub(super) fn from_usage(s: &mut State, id: &str, return_focus: Option<String>, tx: &mut Tx) {
+    open(s, tx);
+    if servers::name(s, id).is_some() {
+        s.connection_details.server_origin = manager::ServerOrigin::Usage(return_focus);
+        manager::settings(s, id, tx);
+    }
 }
 
 pub(crate) fn from_settings(s: &mut State, tx: &mut Tx, about: bool) {
@@ -213,6 +228,16 @@ pub(super) fn status_button(s: &State, compact: bool, icon_only: bool) -> El {
     }
 }
 
+pub(crate) fn retry_active(s: &mut State, id: &str, tx: &mut Tx) {
+    if id != servers::active(s) || !matches!(s.snapshot.connection, Connection::Offline(_)) {
+        return;
+    }
+    if let Err(err) = servers::retry(s, id) {
+        open(s, tx);
+        manager::error(s, err, tx);
+    }
+}
+
 pub(super) fn reconnect(s: &mut State, tx: &mut Tx) {
     s.terminal_resize = None;
     if servers::multiple(s) {
@@ -276,6 +301,13 @@ fn fields(s: &State, server_id: &str) -> Vec<(&'static str, String)> {
                 format!("{} min ago", age.as_secs() / 60)
             };
             fields.push(("Last interruption", format!("{reason} · {age} · {count} total")));
+        }
+        if let Some((age, count)) = s.worker.as_ref().and_then(|w| w.last_queue_full(server_id)) {
+            let now = unix_time();
+            let age = relative_age(now.saturating_sub(age.as_secs()), now).unwrap_or_default();
+            let when = if age == "now" { "just now".into() } else { format!("{age} ago") };
+            let attempts = if count == 1 { "attempt" } else { "attempts" };
+            fields.push(("Queue full", format!("{when} · {count} rejected {attempts}")));
         }
         let catalog = if current {
             s.snapshot.catalog_error.as_ref()
@@ -369,6 +401,9 @@ fn fields(s: &State, server_id: &str) -> Vec<(&'static str, String)> {
             fields.push(("Archive", error));
         }
     }
+    if current && let Some(error) = &s.snapshot.terminal_error {
+        fields.push(("Preview", error.clone()));
+    }
     if current && let Some(target) = &s.snapshot.selected {
         fields.push(("Session", collie::server_id::local(&target.session).into()));
         fields.push(("Terminal", collie::server_id::local(&target.block).into()));
@@ -385,6 +420,13 @@ fn fields(s: &State, server_id: &str) -> Vec<(&'static str, String)> {
                 format!("{} × {} · {owner}", frame.columns, frame.height()),
             ));
         }
+    }
+    if let Some(reason) = servers::list(s).into_iter()
+        .find(|server| server.id == server_id)
+        .and_then(|server| server.error)
+        && !fields.iter().any(|(_, value)| *value == reason)
+    {
+        fields.push(("Warning", reason));
     }
     fields
 }
@@ -432,11 +474,18 @@ fn copy(s: &mut State, tx: &mut Tx) {
     tx.announce("Connection details copied", rune::LiveRegion::Polite);
 }
 
-#[cfg(all(target_os = "android", feature = "android-client"))]
+// Keep About under the Android dialog so cancellation and failures leave a
+// retry path, including checks started from the command palette.
 pub(crate) fn check_updates(s: &mut State, tx: &mut Tx) {
-    close(s);
-    if let Err(error) = crate::android_connection::check_for_updates(s) {
-        crate::command_ui::navigation::set_feedback(s, error.to_string(), tx);
+    if !s.connection_details.open {
+        open(s, tx);
+        s.connection_details.page = manager::Page::About;
+    }
+    if let Some(device) = &s.connection_details.device {
+        match (device.update)(s) {
+            Ok(()) => s.connection_details.error = None,
+            Err(err) => manager::error(s, err, tx),
+        }
     }
 }
 

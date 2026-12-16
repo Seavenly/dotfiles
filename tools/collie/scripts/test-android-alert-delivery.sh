@@ -8,6 +8,13 @@ cat > "$stage/AlertDeliveryTest.kt" <<'KOTLIN'
 package dev.collie.prototype
 
 fun main() {
+    // Blocked channels are independent of app-wide notification permission.
+    fun blocked(vararg muted: String) = CollieAlertDeliveryState.blockedChannel { it in muted }
+    check(blocked() == null)
+    check(blocked("collie-completions") == "collie-completions")
+    check(blocked("collie-attention") == "collie-attention")
+    check(blocked("collie-attention", "collie-completions") == "collie-completions")
+    check(blocked("unrelated") == null)
     val state = CollieAlertDeliveryState()
     fun home(generation: Long, scope: String) = mapOf("" to CollieAlertDeliveryState.Feed(generation, scope))
     val activity = Any()
@@ -64,16 +71,21 @@ fun main() {
     check(CollieAlertDeliveryState.idPattern.matches(remote))
     check(!CollieAlertDeliveryState.idPattern.matches("~rx.~" + remote))
     check(!CollieAlertDeliveryState.idPattern.matches("~rx.bad/server~" + "a".repeat(32)))
-    val both = home(3, "second") + ("work-1" to CollieAlertDeliveryState.Feed(4, "remote"))
+    val both = home(3, "second") + ("work-1" to CollieAlertDeliveryState.Feed(4, "remote", "Office"))
     check(state.configure(5, both, true))
     check(state.isCurrent(4, remote) && !state.isCurrent(3, remote))
     check(state.scope(remote) == "remote")
+    check(state.label(remote) == "Office" && state.label(firstTurn).isEmpty())
     state.posted(remote)
     state.posted(firstTurn)
     check(state.removeTag(remote) == "~rx.work-1~latest-completion")
     check(state.removeTag(firstTurn) == CollieAlertDeliveryState.LATEST_COMPLETION)
     state.posted(remote)
+    val renamed = both + ("work-1" to CollieAlertDeliveryState.Feed(4, "remote", "Lab"))
+    check(state.configure(5, renamed, true))
+    check(state.label(remote) == "Lab" && state.isCurrent(4, remote))
     check(state.configure(6, home(3, "second"), true))
+    check(state.label(remote).isEmpty())
     check(state.scope(remote) == null && !state.isCurrent(4, remote))
     check(state.removeTag(remote) == null)
     check(state.isCurrent(3, firstTurn))

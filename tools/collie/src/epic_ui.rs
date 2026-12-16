@@ -7,6 +7,7 @@ mod story;
 use std::{
     collections::{HashMap, VecDeque},
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -96,12 +97,12 @@ pub(super) struct EpicView {
     pub worker: Option<epic::Worker>,
     pub open: bool,
     origin: Origin,
-    index: Option<epic::Index>,
+    index: Option<Arc<epic::Index>>,
     index_size: PaneSize,
     search: index::Search,
     chosen: Option<String>,
     selected: Option<String>,
-    models: HashMap<String, Box<Model>>,
+    models: HashMap<String, Arc<Model>>,
     recency: VecDeque<String>,
     graph_width: f32,
     graph_viewport: graph::Viewport,
@@ -294,6 +295,26 @@ impl State {
         }
     }
 
+    pub(crate) fn epic_feed_interval(&self) -> Option<Duration> {
+        if self.show_notifications {
+            None
+        } else if self.epic.open {
+            Some(crate::polling::current().workspace(REFRESH))
+        } else if !self.review.open
+            && !self.today.open
+            && crate::command_ui::pane_sizes::Pane::Sidebar.visible(self)
+            && self
+                .attention
+                .agents
+                .iter()
+                .any(|agent| agent.archived_at.is_none())
+        {
+            Some(COMMAND_REFRESH)
+        } else {
+            None
+        }
+    }
+
     pub(super) fn poll_epic(&mut self, tx: &mut Tx) -> bool {
         // Poll sees the mounted tab before Rune replaces it with the docked layout.
         self.epic.focused_compact_tab = if self.epic.open && self.compact_layout {
@@ -328,20 +349,7 @@ impl State {
         };
         let updates: Vec<_> = worker.updates().collect();
         let mut changed = expired || !updates.is_empty();
-        let cadence = if self.epic.open {
-            Some(REFRESH)
-        } else if !self.review.open
-            && !self.today.open
-            && self
-                .attention
-                .agents
-                .iter()
-                .any(|agent| agent.archived_at.is_none())
-        {
-            Some(COMMAND_REFRESH)
-        } else {
-            None
-        };
+        let cadence = self.epic_feed_interval();
         if let Some(cadence) = cadence
             && self.epic.next_refresh.is_none_or(|next| next <= tx.clock())
         {
@@ -637,7 +645,7 @@ impl EpicView {
     }
 
     fn model(&self) -> Option<&Model> {
-        self.models.get(self.chosen.as_ref()?).map(Box::as_ref)
+        self.models.get(self.chosen.as_ref()?).map(Arc::as_ref)
     }
 
     fn choose_initial(
@@ -707,7 +715,7 @@ impl EpicView {
         }
     }
 
-    fn record(&mut self, key: String, model: Box<Model>) {
+    fn record(&mut self, key: String, model: Arc<Model>) {
         self.recency.retain(|old| old != &key);
         self.recency.push_back(key.clone());
         self.models.insert(key, model);

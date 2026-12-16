@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Isolate Rex catalog failures and ambiguous control replies with a real terminal."""
 
+import argparse
 import contextlib
 import json
 import os
@@ -61,6 +62,27 @@ class CatalogRelay(socketserver.StreamRequestHandler):
         if not route:
             return
         control = b" /api/control " in route
+        if not control and (root / "hold-resumed-screen").exists():
+            deadline = time.monotonic() + 15
+            while (root / "hold-resumed-screen").exists() and time.monotonic() < deadline:
+                time.sleep(.01)
+        if not control and getattr(self.server, "preview_fault", False):
+            # Cut only the terminal data channel. Keep catalog and control live.
+            self.server.preview_count += 1
+            if self.server.preview_count == 2:
+                (root / "hold-resumed-screen").touch()
+                (root / "preview-rejected").touch()
+                return
+            if self.server.preview_count == 1:
+                def interrupt():
+                    deadline = time.monotonic() + 20
+                    while time.monotonic() < deadline:
+                        if (root / "cut-preview").exists():
+                            with contextlib.suppress(OSError):
+                                self.request.shutdown(socket.SHUT_RDWR)
+                            return
+                        time.sleep(.01)
+                threading.Thread(target=interrupt, daemon=True).start()
         suppressed = set()
         delayed_replies = {}
         version_seen = False
@@ -145,9 +167,10 @@ class CatalogRelay(socketserver.StreamRequestHandler):
                 ):
                     with (root / "composer-requests").open("a") as requests:
                         requests.write(json.dumps(text) + "\n")
-                    delayed_replies[value["id"]] = (
-                        "composer-sent" if text == COMPOSER_FIRST else "composer-dropped"
-                    )
+                    if not (root / "composer-reply-dropped").exists():
+                        delayed_replies[value["id"]] = (
+                            "composer-sent" if text == COMPOSER_FIRST else "composer-dropped"
+                        )
                 if event.get("type") == "key" and payload.get("key") == "enter":
                     with (root / "composer-requests").open("a") as requests:
                         requests.write(json.dumps("enter") + "\n")
@@ -262,13 +285,27 @@ def prove(binary, proof, root, mode):
             with socketserver.ThreadingUnixStreamServer(str(front), CatalogRelay) as relay:
                 relay.daemon_threads = True
                 relay.fixture = root, backend
+                relay.preview_fault = mode == "preview-retry"
+                relay.preview_count = 0
                 thread = threading.Thread(target=relay.serve_forever, daemon=True)
                 thread.start()
                 try:
-                    env = os.environ.copy()
-                    env.pop("COLLIE_HQ_URL", None)
-                    env.update(COLLIE_SOCKET=str(front), COLLIE_CATALOG_PROOF=mode,
+                    # An inherited demo/proof flag can run a different scenario
+                    # successfully. Never read real profiles or saved servers.
+                    env = {key: value for key, value in os.environ.items()
+                           if not key.startswith(("COLLIE_", "RUNE_REX_", "RUNE_HQ_", "REX_"))}
+                    home = root / "app-home"
+                    home.mkdir()
+                    config_home = root / "app-config"
+                    env.update(HOME=str(home), XDG_CONFIG_HOME=str(config_home),
+                               XDG_STATE_HOME=str(root / "app-state"),
+                               XDG_DATA_HOME=str(root / "app-data"),
+                               XDG_CACHE_HOME=str(root / "app-cache"),
+                               COLLIE_SOCKET=str(front), COLLIE_CATALOG_PROOF=mode,
                                COLLIE_CATALOG_ROOT=str(root))
+                    settings = config_home / "collie"
+                    if sys.platform == "darwin":
+                        settings = home / "Library/Application Support/Collie"
                     if backup is not None:
                         env["COLLIE_CATALOG_OTHER_TARGET"] = json.dumps({
                             "session": backup["session_id"],
@@ -287,12 +324,6 @@ def prove(binary, proof, root, mode):
                     if mode in ("startup-target", "startup-relocated", "live-relocated"):
                         target = {"session": opened["session_id"],
                                   "block": opened["initial_windows"][0]["block_ids"][0]}
-                        config_home = root / "app-config"
-                        env["XDG_CONFIG_HOME"] = str(config_home)
-                        settings = config_home / "collie"
-                        if sys.platform == "darwin":
-                            env["HOME"] = str(root / "app-home")
-                            settings = Path(env["HOME"]) / "Library/Application Support/Collie"
                         profile = settings / "profiles" / "catalog-startup"
                         profile.mkdir(parents=True)
                         (profile / "command.json").write_text(json.dumps({"last_target": target}))
@@ -313,11 +344,9 @@ def prove(binary, proof, root, mode):
                                 env["COLLIE_CATALOG_RELOCATION_ORIGIN"] = json.dumps(target)
                         app += ["--profile", "catalog-startup"]
                     if mode == "composer-ack":
-                        env["XDG_CONFIG_HOME"] = str(root / "app-config")
-                        settings = Path(env["XDG_CONFIG_HOME"]) / "collie"
-                        if sys.platform == "darwin":
-                            env["HOME"] = str(root / "app-home")
-                            settings = Path(env["HOME"]) / "Library/Application Support/Collie"
+                        folded = "COLLIE_FOLDED_COMPOSER_RECEIPTS_PROOF"
+                        if folded in os.environ:
+                            env[folded] = "1"
                         app += ["--profile", "phone-composer"]
                         subprocess.run(app, env=env, timeout=30, check=True)
                         saved = json.loads((settings / "profiles/phone-composer/command.json").read_text())
@@ -335,6 +364,18 @@ def prove(binary, proof, root, mode):
                         assert sent == [
                             COMPOSER_FIRST, "enter", COMPOSER_UNCONFIRMED
                         ], "Collie changed the paste, repeated it, or sent Enter without acknowledgment"
+                        for action in ("retry-clear", "retry-send"):
+                            profile = settings / "profiles/phone-composer/command.json"
+                            profile.write_text(json.dumps(saved))
+                            subprocess.run(app, env=dict(env, COLLIE_CATALOG_PROOF="composer-reopen",
+                                                         COLLIE_TEST_RESOLVE_SEND=action),
+                                           timeout=20, check=True)
+                            if action == "retry-send":
+                                sent.extend([COMPOSER_UNCONFIRMED, "enter"])
+                            assert [json.loads(line) for line in
+                                    (root / "composer-requests").read_text().splitlines()] == sent, action
+                            assert not json.loads(profile.read_text()).get("terminal_drafts", {}).get(scope)
+                        print("PASS Clear sends nothing and Send again submits the exact draft once")
                     elif mode == "live-relocated":
                         with subprocess.Popen(app, env=env) as process:
                             try:
@@ -381,12 +422,32 @@ def prove(binary, proof, root, mode):
             server.wait(timeout=6)
 
 
+MODES = (
+    "close", "timeout", "mutation", "shell-focus", "split-input", "layer-input",
+    "startup-target", "startup-relocated", "live-relocated", "reconnect-catalog", "reconnect-empty",
+    "resize-retry", "probe-input", "new-space-input", "new-window-input", "select-retry",
+    "divider-input", "echo-before-ack", "tab-order-input", "space-order-input", "transfer-input",
+    "mixed-layout-input", "composer-ack", "preview-retry",
+)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("mode", nargs="?", default="close", choices=(*MODES, "all"))
+    args = parser.parse_args()
+    if not __debug__:
+        parser.error("Run with Python assertions enabled")
+    if args.mode == "all" and os.environ.get("COLLIE_TEST_LOST_SHELL_REPLY") == "1":
+        parser.error("Unset COLLIE_TEST_LOST_SHELL_REPLY before running all scenarios")
+    modes = MODES if args.mode == "all" else (args.mode,)
+    for index, mode in enumerate(modes, 1):
+        output = args.output / mode if args.mode == "all" else args.output
+        print(f"[{index}/{len(modes)}] {mode}", flush=True)
+        with tempfile.TemporaryDirectory(prefix="collie-catalog-recovery-") as directory:
+            prove(args.binary.resolve(), output.resolve(), Path(directory), mode)
+
+
 if __name__ == "__main__":
-    mode = sys.argv[3] if len(sys.argv) > 3 else "close"
-    assert mode in ("close", "timeout", "mutation", "shell-focus", "split-input", "layer-input",
-                    "startup-target", "startup-relocated", "live-relocated", "reconnect-catalog", "reconnect-empty",
-                    "resize-retry", "probe-input", "new-space-input", "new-window-input", "select-retry",
-                    "divider-input", "echo-before-ack", "tab-order-input", "space-order-input", "transfer-input",
-                    "mixed-layout-input", "composer-ack")
-    with tempfile.TemporaryDirectory(prefix="collie-catalog-recovery-") as directory:
-        prove(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(directory), mode)
+    main()

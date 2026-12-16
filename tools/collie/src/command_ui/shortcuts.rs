@@ -12,6 +12,7 @@ use crate::{
 const INPUT: &str = "shortcut-filter";
 const RESULTS: &str = "shortcut-results";
 const TRIGGER: &str = "show-shortcuts";
+const CONTROLS: &str = "shortcut-settings-controls";
 const SETTINGS: &str = "shortcut-settings";
 const THEME: &str = "shortcut-theme";
 const THEME_MENU: &str = "shortcut-theme-menu";
@@ -47,6 +48,12 @@ pub(crate) fn open_settings(s: &mut State, tx: &mut Tx) {
         open_dialog(s, tx, true);
         tx.instant();
     }
+}
+
+pub(super) fn open_data_usage(s: &mut State, tx: &mut Tx) {
+    open_settings(s, tx);
+    tx.focus_when_shown("data-saver", tx.by_keys());
+    tx.scroll_into_view_in(CONTROLS, "data-saver");
 }
 
 fn open_dialog(s: &mut State, tx: &mut Tx, settings_open: bool) {
@@ -891,24 +898,45 @@ fn theme_menu(current: theme::Theme, touch: bool) -> El {
 
 fn data_settings(s: &State) -> El {
     let enabled = s.command.data_saver();
+    let metered = s.command.saver_metered_only();
+    let hint = if enabled && metered {
+        #[cfg(all(target_os = "android", collie_webview))]
+        let saving = crate::android_host::metered();
+        #[cfg(not(all(target_os = "android", collie_webview)))]
+        let saving = true;
+        if saving {
+            "Saving data now. Busy previews can pause in the background."
+        } else {
+            "Unmetered network. Normal checks are active."
+        }
+    } else {
+        "Refresh less often. Pause busy previews in the background."
+    };
     col()
         .w_full()
         .gap(4.0)
         .child(divider())
         .child(label("Data usage"))
         .child(
-            row().child(
+            row().flex_wrap().gap(4.0).child(
                 crate::ui::controls::setting_switch("data-saver", "Data saver", enabled, |s, _| {
                     let next = !s.command.data_saver();
                     super::CommandView::change(s, move |prefs| prefs.data_saver = next);
-                    #[cfg(all(target_os = "android", collie_webview))]
-                    crate::polling::set_saver(next);
+                    s.command.apply_data_policy();
                 })
                 .h(44.0)
-                .help("Poll less often on all networks. Terminal output stays live."),
-            ),
+                .help(hint),
+            ).children(enabled.then(|| {
+                crate::ui::controls::setting_switch("saver-metered", "Metered only", metered, |s, _| {
+                    let next = !s.command.saver_metered_only();
+                    super::CommandView::change(s, move |prefs| prefs.saver_metered_only = next);
+                    s.command.apply_data_policy();
+                })
+                .h(44.0)
+                .help("Use Android’s network status to resume normal refreshes on unmetered Wi-Fi.")
+            })),
         )
-        .child(label("Refresh less often on all networks. Terminal output stays live.").wrap())
+        .child(label(hint).wrap())
         .children(s.command.traffic.view())
 }
 
@@ -980,6 +1008,7 @@ fn settings(s: &State, dialog: &Dialog, touch: bool) -> El {
             ),
         )
         .children(alerts)
+        .children(crate::notifications::channel_settings(s))
         .child(divider())
         .child(link("settings-servers", "Servers", servers, false))
         .child(link(
@@ -994,8 +1023,8 @@ fn settings(s: &State, dialog: &Dialog, touch: bool) -> El {
         .children((!s.demo).then(|| {
             label("The local journal records workspace focus, agent waits and shortcut use.").wrap()
         }))
-        .children((cfg!(target_os = "android") || (s.demo && touch)).then(|| data_settings(s)))
-        .key("shortcut-settings-controls")
+        .children((s.command.traffic.available() || (s.demo && touch)).then(|| data_settings(s)))
+        .key(CONTROLS)
         .role("group")
         .label("Settings")
         .w_full()
@@ -1159,6 +1188,12 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                 .max_w(if standalone { 470. } else { 568. })
                 .shrink()
                 .modal_tx(true, dismiss)
+                .on_key(|s: &mut State, event, tx| {
+                    s.command.shortcuts.as_ref().is_some_and(|dialog| {
+                        dialog.settings_open && !dialog.theme_open
+                            && crate::ui::controls::scroll_key(CONTROLS, event, tx)
+                    })
+                })
                 .child(heading)
                 .children(
                     dialog

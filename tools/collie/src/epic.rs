@@ -1,12 +1,15 @@
 //! The read-only Epic client keeps run discovery and detail off the UI thread.
-use std::{collections::BTreeMap, sync::mpsc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, mpsc},
+};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, de::DeserializeOwned};
 
 use crate::{
     backend::Target,
-    hq::{Client, Provider, decode},
+    hq::{Client, Provider, SnapshotValidator, decode},
 };
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -74,7 +77,7 @@ impl Status {
     }
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Model {
     #[serde(flatten)]
     pub entry: Entry,
@@ -91,7 +94,7 @@ pub struct Model {
     pub tracker_origin: Option<String>,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Story {
     pub key: String,
     pub title: String,
@@ -128,7 +131,7 @@ impl Story {
     }
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Pull {
     pub number: u64,
     pub title: String,
@@ -148,14 +151,14 @@ pub struct Pull {
     pub changed: Vec<ChangedFile>,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct ChangedFile {
     pub path: String,
     pub added: u64,
     pub removed: u64,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Run {
     pub id: String,
     pub slices: usize,
@@ -166,7 +169,7 @@ pub struct Run {
     pub unavailable: bool,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct LocalReview {
     pub slug: Option<String>,
     pub status: String,
@@ -174,14 +177,14 @@ pub struct LocalReview {
     pub pinned_range: Option<crate::review::PinnedRange>,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Edge {
     pub source: String,
     pub target: String,
     pub stacked: bool,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Outside {
     pub key: String,
     pub title: String,
@@ -196,11 +199,11 @@ struct Read {
 }
 
 pub enum Update {
-    Index(Result<Index, String>),
+    Index(Result<Arc<Index>, String>),
     Detail {
         request: u64,
         key: String,
-        result: Result<Box<Model>, String>,
+        result: Result<Arc<Model>, String>,
     },
 }
 
@@ -228,19 +231,25 @@ impl Worker {
         let (send, updates) = mpsc::channel();
         let index_client = client.clone();
         let index_send = send.clone();
-        let wake = std::sync::Arc::new(wake);
+        let wake = Arc::new(wake);
         let index_wake = wake.clone();
         std::thread::Builder::new()
             .name("epic-index-client".into())
             .spawn(move || {
+                let mut cache = SnapshotCache::new();
                 while list_reads.recv().is_ok() {
-                    let result = read(&index_client, "/v1/epics", None, false)
-                        .map(|mut index: Index| {
-                            for entry in &mut index.entries {
-                                entry.qualify_holder(&index_client);
-                            }
-                            index
-                        })
+                    let result = cache
+                        .read(
+                            &index_client,
+                            "/v1/epics",
+                            None,
+                            false,
+                            |index: &mut Index| {
+                                for entry in &mut index.entries {
+                                    entry.qualify_holder(&index_client);
+                                }
+                            },
+                        )
                         .map_err(|error| error.to_string());
                     if index_send.send(Update::Index(result)).is_err() {
                         break;
@@ -251,21 +260,20 @@ impl Worker {
         std::thread::Builder::new()
             .name("epic-detail-client".into())
             .spawn(move || {
+                let mut cache = SnapshotCache::new();
                 while let Ok(mut desired) = detail_reads.recv() {
                     for next in detail_reads.try_iter() {
                         desired = next;
                     }
-                    let result = read(
-                        &client,
-                        "/v1/epics/detail",
-                        Some(&desired.key),
-                        desired.force,
-                    )
-                    .map(|mut model: Model| {
-                        model.entry.qualify_holder(&client);
-                        Box::new(model)
-                    })
-                    .map_err(|error| error.to_string());
+                    let result = cache
+                        .read(
+                            &client,
+                            "/v1/epics/detail",
+                            Some(&desired.key),
+                            desired.force,
+                            |model: &mut Model| model.entry.qualify_holder(&client),
+                        )
+                        .map_err(|error| error.to_string());
                     if send
                         .send(Update::Detail {
                             request: desired.request,
@@ -308,33 +316,54 @@ impl Worker {
     }
 }
 
-fn read<T: DeserializeOwned>(
-    client: &Client,
-    path: &str,
-    key: Option<&str>,
-    force: bool,
-) -> Result<T> {
-    let req = client
-        .agent
-        .get(format!("{}{path}", client.origin))
-        .header("Authorization", &client.authorization);
-    let request = match key {
-        Some(key) => req.query("key", key),
-        None => req,
-    };
-    let request = if force {
-        request.query("force", "1")
-    } else {
-        request
-    };
-    let response = request
-        .config()
-        .http_status_as_error(false)
-        .build()
-        .call()
-        .context("Could not read epics from the Rex host")?;
-    if response.status() == ureq::http::StatusCode::NOT_FOUND {
-        anyhow::bail!("Epic view requires the updated HQ service on the Rex host.");
+// A newer UI selection can discard an in-flight response. Keep the last
+// decoded value with its validator so even a 304 can complete the next
+// request with its own request id, without copying a potentially large graph.
+struct SnapshotCache<T> {
+    key: Option<String>,
+    validator: SnapshotValidator,
+    last: Option<Arc<T>>,
+}
+
+impl<T: DeserializeOwned> SnapshotCache<T> {
+    fn new() -> Self {
+        Self {
+            key: None,
+            validator: SnapshotValidator::default(),
+            last: None,
+        }
     }
-    decode(response, 8 * 1024 * 1024)
+
+    fn read(
+        &mut self,
+        client: &Client,
+        path: &str,
+        key: Option<&str>,
+        force: bool,
+        qualify: impl FnOnce(&mut T),
+    ) -> Result<Arc<T>> {
+        if force || key != self.key.as_deref() {
+            self.key = key.map(str::to_owned);
+            self.validator.reset();
+            self.last = None;
+        }
+        let mut request = client.workspace_request(path);
+        if let Some(key) = key {
+            request = request.query("key", key);
+        }
+        if force {
+            request = request.query("force", "1");
+        }
+        let result = self.validator.read(request, |response| {
+            if response.status() == ureq::http::StatusCode::NOT_FOUND {
+                anyhow::bail!("Epic view requires the updated HQ service on the Rex host.");
+            }
+            decode(response, 8 * 1024 * 1024)
+        })?;
+        if let Some(mut value) = result {
+            qualify(&mut value);
+            self.last = Some(Arc::new(value));
+        }
+        self.last.clone().context("Missing Epic response")
+    }
 }

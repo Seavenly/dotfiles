@@ -436,7 +436,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()> 
             .any(|node| node.focused && node.key.as_deref() == Some(key))
     };
     let showing = |rt: &Runtime<State>, key: &str| {
-        rt.state.command.inspecting_pulls()
+        rt.state.inspecting_pulls()
             && rt.state.command.inspector.pulls.selected
                 == Some((super::Scope::Task(claude.clone()), key.to_owned()))
             && rt.find(&row(key)).is_some()
@@ -538,7 +538,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()> 
     ensure!(
         rt.state.link_draft.is_none()
             && focused(rt, "terminal-link-pr")
-            && rt.state.command.inspecting_pulls(),
+            && rt.state.inspecting_pulls(),
         "Escape should cancel the link field and keep the PR rail open"
     );
     rt.key(Key::Escape.into());
@@ -598,7 +598,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()> 
     rt.key(Key::Left.into());
     step(rt);
     ensure!(
-        focused(rt, &task) && rt.state.command.inspecting_pulls(),
+        focused(rt, &task) && rt.state.inspecting_pulls(),
         "Leaving the explicitly selected PRs tab should keep it open"
     );
     rt.key(Key::Text("p".into()).into());
@@ -607,6 +607,50 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()> 
         "PASS the shown agent lists both verified open PRs; mouse and keyboard open their exact rail"
     );
     details(rt, CLAUDE)?;
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
+    ensure!(rt.state.review_feed_interval().is_none(), "Hidden phone drawers still watch PRs");
+    ensure!(rt.state.epic_feed_interval().is_none(), "Hidden phone drawers still query Epic");
+    tap(rt, "mobile-sessions")?;
+    ensure!(rt.state.epic_feed_interval() == Some(std::time::Duration::from_secs(60)),
+        "Visible Sessions must refresh Epic badges");
+    ensure!(rt.state.review_feed_interval() == Some(std::time::Duration::from_secs(12)),
+        "Visible Sessions must refresh linked PR badges");
+    tap(rt, "close-compact-drawer")?;
+    tap(rt, "mobile-details")?;
+    ensure!(rt.state.review_feed_interval() == Some(std::time::Duration::from_secs(2)),
+        "Visible phone PR inspector must watch the active feed");
+    ensure!(rt.find(&row(CLAUDE)).is_some());
+    screenshot(rt, &dir.join("command-prs-phone.png"))?;
+    let touch_targets = |rt: &Runtime<State>, keys: &[&str]| -> Result<()> {
+        for key in keys {
+            let ([_, _, width, height], _) = rt.presented(key).with_context(|| key.to_string())?;
+            ensure!(width >= 43.5 && height >= 43.5, "{key} touch target is {width} × {height}");
+        }
+        Ok(())
+    };
+    touch_targets(rt, &[
+        "inspector-pr-scope-task", "inspector-pr-scope-space", "terminal-link-pr",
+        "inspector-pr-open", "inspector-pr-github", &format!("inspector-pr-unlink/{CLAUDE}"),
+        "inspector-pr-thread-toggle/new-thread",
+    ])?;
+    tap(rt, "inspector-pr-thread-toggle/new-thread")?;
+    touch_targets(rt, &[
+        "inspector-pr-thread-toggle/new-thread", "inspector-pr-thread/new-thread",
+        "review-thread-browser/new-thread",
+    ])?;
+    screenshot(rt, &dir.join("command-prs-phone-thread.png"))?;
+    tap(rt, "inspector-pr-thread-toggle/new-thread")?;
+    tap(rt, "terminal-link-pr")?;
+    touch_targets(rt, &["terminal-pr-url", "terminal-pr-save", "terminal-pr-branch"])?;
+    rt.set_viewport((280.0, 730.0), 1.0);
+    screenshot(rt, &dir.join("command-prs-phone-link.png"))?;
+    tap(rt, "terminal-link-pr")?;
+    tap(rt, "close-compact-drawer")?;
+    ensure!(rt.state.review_feed_interval().is_none());
+    rt.set_viewport((1360.0, 840.0), 1.0);
+    step(rt);
+    println!("PASS linked PRs follow visible mobile drawers and stop refreshing on close");
     let header_fits = |rt: &Runtime<State>| -> Result<()> {
         let nodes = rt.elements();
         let rect = |key: &str| {

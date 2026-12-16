@@ -5,12 +5,19 @@ internal class CollieAlertDeliveryState {
     private var activity: Any? = null
     private var foreground: Any? = null
     private var generation = 0L
-    data class Feed(val generation: Long, val scope: String)
+    data class Feed(val generation: Long, val scope: String, val label: String = "")
     private var feeds: Map<String, Feed> = emptyMap()
     private var enabled = false
     private val latestCompletion = mutableMapOf<String, String>()
 
     companion object {
+        const val ACTIVITY = "collie-attention"
+        const val COMPLETIONS = "collie-completions"
+
+        // Prioritize completions when both are off. Resume rechecks both channels.
+        fun blockedChannel(blocked: (String) -> Boolean): String? =
+            listOf(COMPLETIONS, ACTIVITY).firstOrNull(blocked)
+
         const val LATEST_COMPLETION = "latest-completion"
         val idPattern = Regex("(?:~rx[.][A-Za-z0-9-]+~)?(?:[0-9a-fA-F]{32}|done-[0-9a-fA-F]{32}-[0-9]{1,20}|rex-done-[0-9a-fA-F-]{36}-[0-9a-fA-F]{16})")
         private fun server(id: String) = if (id.startsWith("~rx.")) id.drop(4).substringBefore('~') else ""
@@ -73,6 +80,8 @@ internal class CollieAlertDeliveryState {
         setEnabled(enabled)
         return true
     }
+
+    fun label(id: String): String = feeds[server(id)]?.label.orEmpty()
 
     fun scope(id: String): String? = feeds[server(id)]?.scope
 

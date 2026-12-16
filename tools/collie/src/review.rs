@@ -739,22 +739,28 @@ impl Worker {
                 let mut interval = None;
                 let mut previous = None;
                 let mut validator = crate::hq::SnapshotValidator::default();
+                let mut retry = crate::polling::WorkspaceRetry::default();
                 loop {
                     let action = if let Some(interval) = interval {
-                        let delay = crate::polling::current().workspace(interval);
+                        let delay = retry.delay(crate::polling::current().workspace(interval));
                         crate::hq::passive_read(&feed_actions, delay, None)
                     } else {
                         feed_actions
                             .recv()
                             .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
                     };
-                    if action.is_ok() {
+                    // Changing between the sidebar and Review only adjusts the
+                    // polling interval. Keep validating the same visible feed.
+                    if let Ok(request) = &action
+                        && !matches!(request, Action::Watch(Some(_)))
+                    {
                         validator.reset();
                     }
                     let result = match action {
                         Ok(Action::Watch(value)) => {
                             interval = value;
                             if interval.is_none() {
+                                retry = Default::default();
                                 previous = None;
                                 continue;
                             }
@@ -783,6 +789,7 @@ impl Worker {
                             )
                             .map_err(message);
                             if let Ok(feed) = &result {
+                                retry.record(true);
                                 previous = Some(Ok(feed.clone()));
                             }
                             if feed_deliver.send(Update::AgentReview(slug, result)).is_err() {
@@ -795,6 +802,7 @@ impl Worker {
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Ok(_) => continue,
                     };
+                    retry.record(result.is_ok());
                     let Some(result) = result.transpose() else { continue; };
                     let result = result.map_err(message);
                     if previous.as_ref() != Some(&result) {

@@ -418,6 +418,7 @@ pub(crate) fn current_panel(s: &State, key: &str) -> Panel {
         || s.launch.open
         || s.wait_target.is_some()
         || s.confirm_close.is_some()
+        || s.retry_send.is_some()
         || s.command.shortcuts_open()
         || !s.journal.overlays.is_empty()
     {

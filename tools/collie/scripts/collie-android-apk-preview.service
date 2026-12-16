@@ -3,7 +3,7 @@ Description=Collie Android releases over SSH
 
 [Service]
 WorkingDirectory=%h/.local/share/collie/android-releases
-ExecStart=/usr/bin/python3 -m http.server --bind 127.0.0.1 18766
+ExecStart=/usr/bin/python3 -I %h/.local/lib/collie/serve-android-update.py
 Restart=on-failure
 RestartSec=2s
 

@@ -347,8 +347,7 @@ pub(crate) fn popover(s: &State, touch: bool, folded: bool) -> Option<El> {
                 crate::terminal::file_upload::pick(s, tx);
             }).h(height)
         );
-        #[cfg(target_os = "android")]
-        let menu = menu.children(s.hq_worker.is_some().then(|| {
+        let menu = menu.children((touch || s.compact_layout || cfg!(target_os = "android")).then(|| {
             menu_item(
                 "terminal-attach-image",
                 "Attach image…",

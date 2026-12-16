@@ -8,6 +8,40 @@ pub(crate) fn target_size(touch: bool, desktop: f32) -> f32 {
     if touch { desktop.max(44.0) } else { desktop }
 }
 
+/// The scroll viewport can change without rebuilding the search field
+/// (keyboard, fold, pane resize). Read it at the time of the key press.
+#[derive(Default)]
+pub(crate) struct ListViewport(std::rc::Rc<std::cell::Cell<rune::ScrollPos>>);
+
+impl ListViewport {
+    pub fn observe(&self) -> impl Fn(rune::ScrollPos) + 'static {
+        let position = self.0.clone();
+        move |pos| position.set(pos)
+    }
+
+    pub fn offset(&self) -> f32 {
+        self.0.get().offset[1]
+    }
+
+    pub fn page(&self, count: usize) -> usize {
+        let pos = self.0.get();
+        let height = pos.viewport[1];
+        let extent = (height + pos.max[1]).max(1.0);
+        ((height * count as f32 / extent).floor() as usize).max(1)
+    }
+
+    /// Arrow keys cycle through matches. Page keys stop at the ends.
+    pub fn next(&self, key: &rune::Key, down: bool, current: usize, count: usize) -> usize {
+        debug_assert!(current < count);
+        match key {
+            rune::Key::PageDown => current.saturating_add(self.page(count)).min(count - 1),
+            rune::Key::PageUp => current.saturating_sub(self.page(count)),
+            _ if down => (current + 1) % count,
+            _ => (current + count - 1) % count,
+        }
+    }
+}
+
 /// Open a related page within Settings.
 pub(crate) fn settings_link(
     key: &str,
@@ -60,8 +94,48 @@ pub(crate) fn pane_tab(
         )
 }
 
+pub(crate) fn clear_search(
+    key: &'static str,
+    input: &'static str,
+    touch: bool,
+    reset: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let size = target_size(touch, 28.);
+    chrome_button(key, "×", false, move |s, tx| {
+        reset(s, tx);
+        tx.focus(input, tx.by_keys());
+    })
+    .size(size, size)
+    .preserve_focus_on_press(true)
+    .label("Clear search")
+    .help("Clear search")
+    .press_on_return()
+}
+
+/// Pin the clear action inside the field so typing the first character
+/// cannot resize the field or move its neighbours.
+pub(crate) fn search_field(query: El, clear: Option<El>, height: f32, touch: bool) -> El {
+    let size = target_size(touch, 28.);
+    let Some(button) = clear else {
+        return query.h(height);
+    };
+    rune::row()
+        .grow(1.)
+        .min_w(0.)
+        .h(height)
+        .child(query.h(height).pr(size + 2.))
+        .child(button.pin(None, Some((height - size) / 2.), Some(0.), None))
+}
+
 /// Keep the editable field and dismiss action in place between search modes.
-pub(crate) fn search_bar(query: El, switch: El, close: El, touch: bool, width: f32) -> El {
+pub(crate) fn search_bar(
+    query: El,
+    clear: Option<El>,
+    switch: El,
+    close: El,
+    touch: bool,
+    width: f32,
+) -> El {
     let compact = width < 360.0;
     let action = |control: El| {
         control
@@ -77,11 +151,12 @@ pub(crate) fn search_bar(query: El, switch: El, close: El, touch: bool, width: f
         .items_center()
         .gap(if compact { 3.0 } else { 8.0 })
         .children((!compact).then(|| super::search_icon().a11y_hidden()))
-        .child(
-            query
-                .h(target_size(touch, 22.0))
-                .align_y(rune::Align::Center),
-        )
+        .child(search_field(
+            query.tab_index(1).align_y(rune::Align::Center),
+            clear,
+            target_size(touch, 22.),
+            touch,
+        ))
         .child(action(switch))
         .child(action(close))
 }
@@ -126,6 +201,7 @@ pub(crate) fn search_result(selected: bool, height: f32) -> El {
     list_item(rune::row(), selected, theme::CHROME)
         .role("option")
         .focus_selected(selected)
+        .tab_index(if selected { 2 } else { 0 })
         .press_on_return()
         .w_full()
         .min_w(0.0)
@@ -170,6 +246,21 @@ pub(crate) fn list_item(item: El, selected: bool, surface: crate::theme::Role) -
             surface
         }))
         .hover(super::color(theme::option_hover(selected)))
+}
+
+/// Handle plain navigation keys inside a dialog without moving focus off its actions.
+pub(crate) fn scroll_key(target: &str, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if event.mods != Default::default() {
+        return false;
+    }
+    match event.key {
+        rune::Key::Home => tx.scroll_to_instant(target, 0., 0.),
+        rune::Key::End => tx.scroll_to_bottom_instant(target),
+        rune::Key::PageUp => tx.scroll_page(target, -1),
+        rune::Key::PageDown => tx.scroll_page(target, 1),
+        _ => return false,
+    }
+    true
 }
 
 pub(crate) fn dialog(key: &str, title: impl Into<String>, surface: crate::theme::Role) -> El {

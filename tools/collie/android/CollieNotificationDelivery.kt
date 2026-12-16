@@ -19,8 +19,8 @@ import org.json.JSONObject
 
 /** Posts or removes queued alerts on the main thread, independent of any Activity. */
 internal object CollieNotificationDelivery {
-    const val CHANNEL = "collie-attention"
-    private const val COMPLETIONS = "collie-completions"
+    private const val CHANNEL = CollieAlertDeliveryState.ACTIVITY
+    private const val COMPLETIONS = CollieAlertDeliveryState.COMPLETIONS
     private const val SCOPE = "dev.collie.alert.scope"
     internal val idPattern = CollieAlertDeliveryState.idPattern
     private val handler = Handler(Looper.getMainLooper())
@@ -37,7 +37,7 @@ internal object CollieNotificationDelivery {
     fun configure(context: Context, nextGeneration: Long, feeds: JSONObject, enabled: Boolean): Boolean {
         val next = feeds.keys().asSequence().associateWith { server ->
             val feed = feeds.getJSONObject(server)
-            CollieAlertDeliveryState.Feed(feed.getLong("generation"), feed.getString("scope"))
+            CollieAlertDeliveryState.Feed(feed.getLong("generation"), feed.getString("scope"), feed.optString("label"))
         }
         if (!state.configure(nextGeneration, next, enabled)) return false
         // Preserve alerts belonging to other servers when one disconnects.
@@ -75,7 +75,7 @@ internal object CollieNotificationDelivery {
                 state.removeTag(id)?.let { manager.cancel(it, 1) }
             } else if (state.canPost(CollieAlertService.running, completion) && permission(manager)) {
                 val scope = state.scope(id) ?: return@post
-                show(app, id, scope, command.getString("title"))
+                show(app, id, scope, command.getString("title"), state.label(id))
                 state.posted(id)
             }
         }
@@ -84,7 +84,10 @@ internal object CollieNotificationDelivery {
 
     const val REPLY = "collie.notification.reply"
 
-    fun show(app: Context, id: String, scope: String, fullTitle: String, preview: JSONObject? = null) {
+    fun show(
+        app: Context, id: String, scope: String, fullTitle: String, serverLabel: String,
+        preview: JSONObject? = null,
+    ) {
         val manager = app.getSystemService(NotificationManager::class.java)
         if (!permission(manager)) return
         val completion = CollieAlertDeliveryState.isCompletion(id)
@@ -108,6 +111,7 @@ internal object CollieNotificationDelivery {
             .setContentIntent(pending)
             .setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
+        if (serverLabel.isNotBlank()) notification.setSubText(serverLabel)
         val reply = preview?.optString("reply").orEmpty()
         if (completion && reply.isNotBlank()) {
             val space = preview?.optString("space").orEmpty()
@@ -116,7 +120,8 @@ internal object CollieNotificationDelivery {
             val expanded = SpannableStringBuilder(reply)
             expanded.setSpan(StyleSpan(Typeface.BOLD), 0, reply.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             if (contextLine.isNotBlank()) expanded.append("\n").append(contextLine)
-            notification.setSubText(space.ifBlank { task })
+            val context = space.ifBlank { task }
+            notification.setSubText(listOf(serverLabel, context).filter { it.isNotBlank() }.joinToString(" · "))
                 .setContentTitle(reply)
                 .setContentText(contextLine)
                 .setStyle(Notification.BigTextStyle().setBigContentTitle("").bigText(expanded))

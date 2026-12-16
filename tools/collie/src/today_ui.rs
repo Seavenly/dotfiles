@@ -1634,7 +1634,7 @@ pub(super) fn mobile_sidebar(s: &State) -> El {
 
 pub(super) fn view(
     s: &State,
-    terminal: El,
+    terminal: impl FnOnce() -> El,
     touch_layout: bool,
     touch_controls: bool,
     short_landscape: bool,
@@ -1661,65 +1661,68 @@ pub(super) fn view(
         && height <= LANDSCAPE_MAX_HEIGHT;
     let single_reading = touch_layout && !sideways
         && (s.today.engineering.open || mobile_navigation || height < COMPACT_SPLIT_MIN_HEIGHT);
-    let rail_width = if short_landscape {
-        width - crate::ui::COMPACT_PANE_NAV_WIDTH
-    } else if touch_layout {
-        width
-    } else {
-        rail_width(s)
-    };
-    let pane_width = if sideways {
-        (rail_width - gap) * 0.5
-    } else {
-        rail_width
-    };
-    // On the cover display, reserve footer space for keyboard hints only
-    // while the keyboard is driving focus. Touch actions remain available.
-    let show_hints = !mobile_navigation || s.today.keyboard_driven;
-    let brief = ReadingPane::Brief.track_focus(crate::ui::workspace_pane(
-        brief_panel::view(s, pane_width, touch_controls, show_hints)
-            .fill(color(theme::PANEL))
-            .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
-    ));
-    // The saved split still reflects the previous frame while the keyboard opens.
-    let scroll_footer = if single_reading || sideways {
-        height <= crate::ui::SHORT_WORKSPACE_HEIGHT
-    } else {
-        triage_height(s) < 210.0
-    };
-    let triage = ReadingPane::Triage.track_focus(crate::ui::workspace_pane(
-        col()
-            .key("today-triage-pane")
-            .min_w(0.0)
-            .min_h(0.0)
-            .child(triage_panel::view(s, pane_width, touch_controls, scroll_footer, show_hints))
-            .padding(1.0)
-            .fill(color(theme::PANEL))
-            .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
-    ));
-    let rail = if sideways {
-        row()
-            .gap(gap)
-            .child(brief.w(0.0).grow(1.0).h_full())
-            .child(triage.w(0.0).grow(1.0).h_full())
-    } else if single_reading {
-        let pane = match s.today.reading_pane {
-            ReadingPane::Brief => brief,
-            ReadingPane::Triage => triage,
+    // Avoid constructing offscreen panes on every keystroke or terminal frame.
+    let rail = || {
+        let rail_width = if short_landscape {
+            width - crate::ui::COMPACT_PANE_NAV_WIDTH
+        } else if touch_layout {
+            width
+        } else {
+            rail_width(s)
         };
-        col().child(pane.w_full().grow(1.0).min_h(0.0))
-    } else {
-        col()
-            .child(brief.min_h(f32::from(BRIEF_MIN_HEIGHT)))
-            .child(triage_divider())
-            .child(triage.w_full().h(triage_height(s)))
-    }
-    .key("today-rail")
-    .w(rail_width)
-    .h_full()
-    .min_h(0.0);
+        let pane_width = if sideways {
+            (rail_width - gap) * 0.5
+        } else {
+            rail_width
+        };
+        // On the cover display, reserve footer space for keyboard hints only
+        // while the keyboard is driving focus. Touch actions remain available.
+        let show_hints = !mobile_navigation || s.today.keyboard_driven;
+        let brief = || ReadingPane::Brief.track_focus(crate::ui::workspace_pane(
+            brief_panel::view(s, pane_width, touch_controls, show_hints)
+                .fill(color(theme::PANEL))
+                .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
+        ));
+        // The saved split still reflects the previous frame while the keyboard opens.
+        let scroll_footer = if single_reading || sideways {
+            height <= crate::ui::SHORT_WORKSPACE_HEIGHT
+        } else {
+            triage_height(s) < 210.0
+        };
+        let triage = || ReadingPane::Triage.track_focus(crate::ui::workspace_pane(
+            col()
+                .key("today-triage-pane")
+                .min_w(0.0)
+                .min_h(0.0)
+                .child(triage_panel::view(s, pane_width, touch_controls, scroll_footer, show_hints))
+                .padding(1.0)
+                .fill(color(theme::PANEL))
+                .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
+        ));
+        if sideways {
+            row()
+                .gap(gap)
+                .child(brief().w(0.0).grow(1.0).h_full())
+                .child(triage().w(0.0).grow(1.0).h_full())
+        } else if single_reading {
+            let pane = match s.today.reading_pane {
+                ReadingPane::Brief => brief(),
+                ReadingPane::Triage => triage(),
+            };
+            col().child(pane.w_full().grow(1.0).min_h(0.0))
+        } else {
+            col()
+                .child(brief().min_h(f32::from(BRIEF_MIN_HEIGHT)))
+                .child(triage_divider())
+                .child(triage().w_full().h(triage_height(s)))
+        }
+        .key("today-rail")
+        .w(rail_width)
+        .h_full()
+        .min_h(0.0)
+    };
     if mobile_navigation {
-        let pane = if s.compact_today_terminal { terminal } else { rail };
+        let pane = if s.compact_today_terminal { terminal() } else { rail() };
         return workspace.child(pane.w_full().grow(1.0));
     }
     if touch_layout {
@@ -1765,9 +1768,9 @@ pub(super) fn view(
                 ),
             );
         let content = if showing_terminal {
-            terminal
+            terminal()
         } else {
-            rail.w_full()
+            rail().w_full()
         };
         return workspace.child(crate::ui::compact_pane_layout(
             controls,
@@ -1775,7 +1778,7 @@ pub(super) fn view(
             short_landscape,
         ));
     }
-    workspace.child(rail).child(resize_handle()).child(terminal)
+    workspace.child(rail()).child(resize_handle()).child(terminal())
 }
 
 #[cfg(feature = "desktop")]

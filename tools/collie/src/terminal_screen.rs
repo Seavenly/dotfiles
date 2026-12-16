@@ -36,6 +36,8 @@ const DEFAULT_FOREGROUND: RgbColor = RgbColor {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TerminalFrame {
+    /// A retained Command screen while Data saver has stopped its output stream.
+    pub paused: bool,
     pub target: Target,
     pub columns: u16,
     pub background: RgbColor,
@@ -90,6 +92,10 @@ pub enum WheelBehavior {
 }
 
 impl TerminalFrame {
+    pub fn live_for(&self, target: &Target) -> bool {
+        !self.paused && &self.target == target
+    }
+
     pub fn height(&self) -> u16 {
         self.rows.len() as u16
     }
@@ -756,6 +762,7 @@ impl TerminalScreen {
                 top,
             });
         Ok(TerminalFrame {
+            paused: false,
             wheel,
             target: target.clone(),
             columns,

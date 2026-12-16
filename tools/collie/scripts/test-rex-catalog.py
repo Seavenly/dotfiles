@@ -9,7 +9,7 @@ import tempfile
 import time
 
 
-def prove(binary, delay, limit, typing=False):
+def prove(binary, delay, limit, typing=False, typing_limit=None):
     rex = shutil.which("rex")
     assert rex, "Rex is required for this proof"
     with tempfile.TemporaryDirectory(prefix="collie-catalog-proof-") as directory:
@@ -34,7 +34,10 @@ def prove(binary, delay, limit, typing=False):
                 subprocess.run([rex, "--server", str(socket), "api", "call", "session.create", "-"],
                                input=json.dumps(payload), text=True, check=True, stdout=subprocess.DEVNULL)
             if typing:
-                subprocess.run([str(binary), str(socket), str(delay)], check=True, timeout=60)
+                keys = [str(binary), str(socket), str(delay)]
+                if typing_limit is not None:
+                    keys.append(str(typing_limit))
+                subprocess.run(keys, check=True, timeout=60)
             command = [str(binary), "--catalog", str(socket), "48", str(delay)]
             if limit is not None:
                 command.append(str(limit))
@@ -52,5 +55,8 @@ if __name__ == "__main__":
     parser.add_argument("--limit", type=int)
     parser.add_argument("--typing", action="store_true",
                         help="also measure ordered typing and recovery on the disposable server")
+    parser.add_argument("--typing-limit", type=int, help="maximum p95 in ms including simulated latency (default 120)")
     options = parser.parse_args()
-    prove(options.binary.resolve(), options.delay, options.limit, options.typing)
+    if options.typing_limit is not None and (not options.typing or options.typing_limit <= 0):
+        parser.error("--typing-limit needs --typing and a positive duration")
+    prove(options.binary.resolve(), options.delay, options.limit, options.typing, options.typing_limit)

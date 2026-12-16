@@ -14,7 +14,7 @@ and a platform limitation each need a different explanation.
 | Move between workspaces | Workspace tabs, shortcuts and side panes | Sessions drawer holds Command, Today, Review and Epic. Wide windows restore panes. | Switching workspaces is one level deeper when folded. Check rotation while a drawer is open. |
 | Find a task or action | Finder and command palette. Command-Shift-P on Mac. | Tap the Command title for Finder, then Commands. Ctrl-Shift-Space with a keyboard. | Check hardware shortcuts with the terminal and embedded page focused. Both can consume keys. |
 | Organize sessions and agents | Right-click rows or terminal tabs to rename, pin or manage waits where supported | Hold the same rows or tabs for the same actions | Long press is less discoverable. Keep common actions visible in menus and verify labels with TalkBack. |
-| Check account limits | Agent usage in Commands | Details → Usage on the cover or inner display | Without HQ, Usage explains what is missing and opens Servers. Keep account quotas distinct from network traffic in Settings. |
+| Check account limits | Usage beside connection status on wide windows, Agent usage in Commands at all widths | Details → Usage on the cover or inner display | Without HQ, Usage explains what is missing and opens Servers. Keep account quotas distinct from network traffic in Settings. |
 | Monitor several terminals | Dock panels, split or pin a preview, then change focus | Terminal actions exposes layout controls. Swipe to read pinned output. | Simultaneous panes depend on usable width. A shared Rex grid has one size owner. **Resize here** affects other viewers. |
 | Type and send | Direct terminal input, shortcuts and clipboard | Direct typing or a per-terminal draft. The same sheet expands over the grid on either display. Keys offers reorderable shortcuts. | A soft keyboard covers part of the app and offers a subset of hardware chords. Test predictive composition, editing mid-line and reconnect before retrying a send. |
 | Search terminal output | Find uses the terminal footer. Return goes to an older match and Shift-Return to a newer one. | Find temporarily replaces the draft. Up goes to older matches and Down to newer ones. | Check user input, the visible highlight, and draft restoration after rotating or using Back. |
@@ -29,7 +29,7 @@ and a platform limitation each need a different explanation.
 | Navigate projects | Epic index, stories, graph and linked review | Epics drawer and focused story or graph | Requires HQ. Check touch panning and return to the same story from Review. |
 | Tune the interface | Settings, theme, scale and shortcut preferences | Shared settings plus Android system motion preference | Large text, cutouts, hinges, screen readers and reduced motion need native checks. |
 | Record a meeting | macOS recorder command with microphone permission and the local recorder installed | No meeting recorder | Platform-specific capability. The Android terminal scroll trace is a separate diagnostic. |
-| Update the client | Desktop installation workflow | Check for updates in Settings → About Collie or Commands, then choose Download and install and confirm in Android | Separate installers and trust checks. Verify retention of settings when upgrading. |
+| Update the client | Desktop installation workflow | Check for updates in Settings → About Collie or Commands, then choose Download, tap the APK in Downloads and confirm in Android | Separate installers and trust checks. Verify retention of settings when upgrading. |
 
 ## Verification boundary
 
@@ -72,6 +72,8 @@ Rust dependencies and runs without Android or a connected device.
 
 | Fixture | What it verifies |
 | --- | --- |
+| `python3 scripts/test-multi-server.py target/debug/collie artifacts/servers` | Two hosts share task IDs. Finder and Archive must find the task on the named host and show both server names after clearing the search. |
+| `python3 scripts/test-catalog-recovery.py target/debug/collie artifacts/recovery all` | Run all connection recovery scenarios with separate profiles and captures. Include preview loss on a narrow screen with the keyboard open. |
 | `python3 scripts/test-terminal-exit.py target/debug/collie --unfold` | Restore a 59 × 29 terminal without an owner. Record every live PTY resize and compare the sequence of column changes with usable cells before typing, on the inner display, with the keyboard open and back on the cover. |
 | `python3 scripts/test-terminal-exit.py target/debug/collie --pan` | Shared-grid ownership, panning, cursor tracking, Resize here and focus changes |
 | `python3 scripts/test-terminal-exit.py target/debug/collie --search` | Find with the real scrollback, match visibility after resize, arrow direction, drafts and Back |
@@ -84,8 +86,10 @@ Rust dependencies and runs without Android or a connected device.
 | `COLLIE_FOLDED_COMPOSER_RECEIPTS_PROOF=1 python3 scripts/test-catalog-recovery.py target/debug/collie artifacts/folded composer-ack` | The same receipt and restart checks with the Android sheet, including a narrow hinge pane at 125% scale |
 | `python3 scripts/test-catalog-recovery.py target/debug/collie artifacts/catalog reconnect-catalog` | Cached entries remain visible during reconnect and become selectable when metadata returns |
 | `python3 scripts/test-catalog-recovery.py target/debug/collie artifacts/empty reconnect-empty` | A confirmed empty catalog replaces stale rows |
+| `python3 scripts/test-rex-launch.py --android-preflight` | On Linux with OpenSSH and Rex, check server identity, socket and HQ credentials against disposable local services |
+| `scripts/check-android.sh` | Run the complete local Android suite before release, including updates, signing, WebView and push. |
 | `scripts/test-android-host.sh` | Two JVM objects use the real JNI bridge. A late stop, preference callback or detach from the former Activity cannot hide or change the replacement. |
-| `scripts/test-android-update.sh` | Raw and compressed transfer verification, cancellation and disposal of a prepared session |
+| `scripts/test-android-update.sh` | Raw and compressed transfer verification, cancellation during a stalled request and disposal of a prepared file |
 | `python3 scripts/test-android-feed.py` | Manifest and both APK paths over loopback, manual downloads, and protection against publishing with visual drift |
 | `scripts/test-android-alert-delivery.sh` | Queued alerts, replacement of old completion cards and rejection of stale delivery callbacks |
 

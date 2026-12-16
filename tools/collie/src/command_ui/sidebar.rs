@@ -251,8 +251,8 @@ pub(super) fn with_archive(s: &State, width: f32, touch: bool, live: El) -> El {
     col().w_full().child(live).children(archive::view(s, width, touch))
 }
 
-pub(super) fn wanted_archive_height(s: &State, touch: bool) -> f32 {
-    archive::wanted_height(s, touch)
+pub(super) fn wanted_archive_height(s: &State, width: f32, touch: bool) -> f32 {
+    archive::wanted_height(s, width, touch)
 }
 
 pub(super) fn show_agents(s: &State, group_rows: usize) -> bool {

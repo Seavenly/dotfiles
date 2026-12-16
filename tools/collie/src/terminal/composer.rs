@@ -9,6 +9,8 @@ use crate::{
     command_ui::{CommandView, navigation},
 };
 
+pub(crate) mod retry;
+
 pub(crate) struct Submission {
     review: bool,
     target: Target,
@@ -54,7 +56,19 @@ pub(crate) fn draft_changed(s: &mut State, review: bool, target: &Target) {
     CommandView::save_terminal_draft(s, review, target);
 }
 
-pub(crate) fn submit(s: &mut State, review: bool, target: &Target, tx: &mut Tx) {
+pub(crate) struct Destination {
+    pub review: bool,
+    pub target: Target,
+    pub focus: &'static str,
+    pub valid: Box<dyn Fn(&State, &Target) -> bool>,
+}
+
+pub(crate) fn submit(s: &mut State, dest: Destination, tx: &mut Tx) {
+    let review = dest.review;
+    let target = &dest.target;
+    if s.retry_send.is_some() || !(dest.valid)(s, target) {
+        return;
+    }
     if sending(s, review, target) {
         return;
     }
@@ -65,6 +79,14 @@ pub(crate) fn submit(s: &mut State, review: bool, target: &Target, tx: &mut Tx) 
         super::compact_key(s, review, Key::Enter.into(), tx);
         return;
     }
+    if retry_needed(s, review, target) {
+        retry::Retry::ask(s, dest, text, tx);
+        return;
+    }
+    send_text(s, review, target, text, tx);
+}
+
+fn send_text(s: &mut State, review: bool, target: &Target, text: String, tx: &mut Tx) {
     let (reply, receipt) = oneshot::channel();
     if super::compact_input(s, review, tx, TerminalInput::Submit(text.clone(), reply)) {
         CommandView::mark_terminal_draft_unconfirmed(s, review, target);

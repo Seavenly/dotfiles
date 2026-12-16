@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Offline HQ and optional real native reader proof. Never invokes a live model."""
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, timedelta
+import gzip
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import threading
 import time
+from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
@@ -47,7 +49,10 @@ def verify_provider(root):
         answer.write_text(json.dumps(edition(article(), article(2))[0]))
         result = dict(type="item.completed", item=dict(type="web_search",
                       results=[dict(url=article()["url"]), dict(url="file:///invalid")]))
-        return subprocess.CompletedProcess(command, 0, json.dumps(result))
+        noise = [None, {}, {"item": None, "type": "item.completed"},
+                 {"type": "item.completed", "item": dict(type="web_search", results=None)},
+                 {"type": "item.started", "item": dict(type="web_search", results=[dict(url=article(2)["url"])])}]
+        return subprocess.CompletedProcess(command, 0, "\n".join(map(json.dumps, [*noise, result])))
 
     (root / "engineering.json").write_text(json.dumps(
         dict(model="fixture", interests="compiler tools", sources="example.org")))
@@ -128,6 +133,13 @@ def verify(root):
     next_saved = read(view="saved", cursor=read(view="saved")["older"])
     assert len(next_saved["stories"]) == 3 and next_saved["newer"] == 9
     assert read(view="saved", cursor=next_saved["newer"]) == read(view="saved")
+    for view, flag in (("saved", "saved"), ("ideas", "idea_saved")):
+        with connect() as db:
+            db.execute(f"UPDATE engineering_stories SET {flag}=1")
+        cursor = read(view=view)["older"]
+        for story in (3, 2, 1):
+            remaining = service.request(dict(action=flag, story=story, value=0, view=view, cursor=cursor))
+        assert remaining == read(view=view), remaining
     service.generate = lambda *_: (edition(article(10))[0], set())
     with patch.object(eng.logging, "warning") as warning:
         service.request(dict(action="generate", run=second["run"]))
@@ -150,12 +162,115 @@ def verify(root):
     print("PASS manual requests, concurrency, history, votes, saved lists, duplicate and source checks")
 
 
+def verify_relevance(root):
+    with host["open_db"](root) as db:
+        now = int(time.time())
+        first = dict(article(41), url="https://www.youtube.com/shorts/0123456789a?si=a", medium="Watch")
+        assert not eng.publish(db, *edition(first), now)
+        # Simulate the URL key stored before short-video aliases were recognized.
+        db.execute("UPDATE engineering_stories SET url='youtube.com/shorts/0123456789a?si=a'")
+        alias = dict(article(42), url="https://youtu.be/0123456789a?t=90", medium="Watch")
+        assert "No new" in eng.publish(db, *edition(alias), now)
+        podcast = "https://open.spotify.com/episode/0123456789abcdefghijAB"
+        assert eng.canonical(podcast + "?si=a&t=132") == eng.canonical(podcast + "?si=b")
+        assert eng.canonical("https://example.org/?t=1") != eng.canonical("https://example.org/?t=2")
+        assert eng.canonical("https://www.youtube.com/live/0123456789a") == eng.canonical(alias["url"])
+        assert eng.canonical("https://youtube.com/watch?v=0123456789b") != eng.canonical(alias["url"])
+        since = date.today() - timedelta(days=7)
+        stale = dict(article(43), published=(since - timedelta(days=1)).isoformat())
+        assert "No new" in eng.publish(db, *edition(stale), now, since=since)
+        # Do not accept a valid-looking date prefix with additional text or a week date.
+        bad = [dict(article(45), published=since.isoformat() + " unknown"),
+               dict(article(46), published=since.strftime("%G-W%V-%u"))]
+        fresh = dict(article(44), published=since.isoformat())
+        assert not eng.publish(db, *edition(stale, *bad, fresh), now, since=since)
+        assert db.execute("SELECT count(*) FROM engineering_stories").fetchone()[0] == 2
+        paper = dict(article(51), url="https://arxiv.org/abs/2611.12345v1")
+        pdf = dict(article(52), url="https://arxiv.org/pdf/2611.12345v1.pdf")
+        revision = dict(article(53), url="https://arxiv.org/html/2611.12345v2")
+        episode = dict(article(54), url="https://podcasts.apple.com/us/podcast/a/id123?i=456&t=95")
+        mirror = dict(article(55), url="https://podcasts.apple.com/gb/podcast/b/id123?i=456")
+        other = dict(article(56), url=episode["url"].replace("456", "457"))
+        # Suppression must never expand the set of links verified by search.
+        assert eng.canonical(paper["url"]) != eng.canonical(pdf["url"])
+        assert not eng.publish(db, *edition(paper, pdf, episode, mirror), now)
+        assert db.execute("SELECT count(*) FROM engineering_stories").fetchone()[0] == 4
+        assert "No new" in eng.publish(db, *edition(pdf, mirror), now)
+        assert not eng.publish(db, *edition(other, revision), now)
+        assert db.execute("SELECT count(*) FROM engineering_stories").fetchone()[0] == 6
+    print("PASS duplicate videos, papers, episodes and stale articles stay out of new editions")
+
+
+def verify_transfer(root):
+    # A six-story edition with supplementary Unicode characters can cross
+    # the native reader's 128 KiB limit if each character takes two escapes.
+    now = int(time.time())
+    with host["open_db"](root) as db:
+        entries = []
+        for n in range(6):
+            item = article(n)
+            item["url"] += "?source=" + "a" * 900
+            for field in ("summary", "detail", "idea", "title", "author", "event"):
+                item[field] = str(n) + "𠮷" * (eng.LIMITS[field] - 1)
+            entries.append(item)
+        assert not eng.publish(db, *edition(*entries), now)
+    with ThreadingHTTPServer(("127.0.0.1", 0), host["Handler"]) as server:
+        server.root = root
+        server.authorization = b"Bearer fixture"
+        server.engineering = eng.Service(lambda: host["open_db"](root))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            for encoding in ("identity", "gzip", "gzip;q=0"):
+                client = HTTPConnection(*server.server_address, timeout=5)
+                try:
+                    client.request("POST", "/v1/today/engineering", b'{"action":"read"}',
+                                   {"Authorization": "Bearer fixture", "Accept-Encoding": encoding,
+                                    "Content-Type": "application/json"})
+                    response = client.getresponse()
+                    assert response.status == 200
+                    body = response.read()
+                    if encoding == "gzip":
+                        assert response.getheader("Content-Encoding") == encoding
+                        assert response.getheader("Vary") == "Accept-Encoding"
+                        assert gzip.decompress(body) == plain and len(body) < len(plain)
+                    else:
+                        assert response.getheader("Content-Encoding") is None
+                        plain = body
+                        assert len(body) < 128 * 1024, len(body)
+                        assert [x["detail"] for x in json.loads(body)["stories"]] == [x["detail"] for x in entries]
+                finally:
+                    client.close()
+        finally:
+            server.shutdown()
+            thread.join()
+    print("PASS large Unicode edition fits the native reader and supports negotiated compression")
+
+
 def renderer(root, binary, directory):
     token = "e" * 64
     (root / "token").write_text(token)
     class Handler(host["Handler"]):
         def do_GET(self):
+            if self.path == "/v1/today":
+                today = date.today().isoformat()
+                self.send_json(dict(configured=False, today=today, day=today, days=[]))
+                return
             self.send_json({"agents": [], "waits": []})
+
+    class Service(eng.Service):
+        def request(self, data):
+            if data.get("action") == "saved" and data.get("story") == 2:
+                raise ValueError("Story could not be saved. Reload to check its status.")
+            result = super().request(data)
+            # Simulate a second edition published from another client.
+            if data.get("action") == "saved" and data["value"] == 0:
+                with self.connect() as db:
+                    assert not eng.publish(db, *edition(article(3)), int(time.time()))
+            # Saved lists still return their full contents while a new edition runs.
+            if data.get("view") == "saved":
+                result["running"] = True
+            return result
 
     def research(*args):
         return edition(article(), dict(article(2), topic="Career", title="What good delegation looks like",
@@ -165,7 +280,7 @@ def renderer(root, binary, directory):
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         server.root = root
         server.authorization = f"Bearer {token}".encode()
-        server.engineering = eng.Service(lambda: host["open_db"](root), research)
+        server.engineering = Service(lambda: host["open_db"](root), research)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("COLLIE_", "RUNE_REX_", "XDG_"))}
@@ -183,5 +298,7 @@ if __name__ == "__main__":
         verify_provider(Path(tmp))
         verify_upgrade(Path(tmp) / "upgrade")
         verify(Path(tmp) / "db")
+        verify_relevance(Path(tmp) / "relevance")
+        verify_transfer(Path(tmp) / "transfer")
         if len(sys.argv) == 3:
             renderer(Path(tmp), *sys.argv[1:])

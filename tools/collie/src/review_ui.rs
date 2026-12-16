@@ -1635,16 +1635,22 @@ impl State {
         };
     }
 
-    pub(super) fn sync_review_feed(&mut self) -> bool {
-        let desired = if self.show_notifications || self.epic.open || self.today.open {
+    pub(crate) fn review_feed_interval(&self) -> Option<Duration> {
+        if self.show_notifications || self.epic.open || self.today.open {
             None
-        } else if self.review.open || self.command.inspecting_pulls() {
+        } else if self.review.open || self.inspecting_pulls() {
             Some(Duration::from_secs(2))
-        } else if self.command.sidebar_visible() && !self.attention.review_links.is_empty() {
+        } else if !self.attention.review_links.is_empty()
+            && crate::command_ui::pane_sizes::Pane::Sidebar.visible(self)
+        {
             Some(Duration::from_secs(12))
         } else {
             None
-        };
+        }
+    }
+
+    pub(super) fn sync_review_feed(&mut self) -> bool {
+        let desired = self.review_feed_interval();
         if desired == self.review.feed_interval {
             return false;
         }
@@ -3639,7 +3645,14 @@ impl State {
             self.apply_diff_focus(tx);
         }
         if !same_surface && self.review.open && !self.review_overlay_open(tx) {
-            if let Some(route) = self.focused_review_agent(tx) {
+            // The patch can arrive after the user has started reading the
+            // agent's history. Keep Home/End on this exact visit's scrollbar.
+            let scrollbar = self.review_agent_route()
+                .map(crate::terminal::agent_scrollbar_key)
+                .filter(|key| tx.focused() == Some(key.as_str()));
+            if let Some(key) = scrollbar {
+                tx.focus_when_shown(key, tx.focus_visible());
+            } else if let Some(route) = self.focused_review_agent(tx) {
                 tx.focus_when_shown(agent::input_key(route), tx.focus_visible());
             } else {
                 tx.focus_when_shown(self.review.patch_keyboard_target(), tx.by_keys());
@@ -3804,7 +3817,10 @@ fn terminal_content(
     draw: impl FnOnce(&TerminalFrame) -> El,
 ) -> El {
     match result {
-        Some(Ok(frame)) if &frame.target == target => draw(frame),
+        Some(Ok(frame)) if frame.live_for(target) => draw(frame),
+        Some(Ok(frame)) if frame.paused && &frame.target == target => {
+            crate::ui::controls::Feedback::Loading.panel("Refreshing terminal…")
+        }
         Some(Err(error)) => crate::ui::controls::Feedback::Error.panel(error),
         _ => crate::ui::controls::Feedback::Loading.panel("Connecting to terminal…"),
     }

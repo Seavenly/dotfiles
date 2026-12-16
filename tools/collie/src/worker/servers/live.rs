@@ -243,6 +243,9 @@ async fn switching_servers_isolates_input_ownership_and_reconnects() -> Result<(
         assert!(!shows(&received, "STALE"));
         assert!(!first.capture(&primary).await?.vt.contains("CURRENT"));
 
+        // The transport recovered while the user was tapping Retry now.
+        // The next action must still reach the same live terminal.
+        worker.retry_server("work")?;
         let (reply, receipt) = oneshot::channel();
         worker.send(Command::SetLabel {
             target: LabelTarget::Block(secondary.clone()),
@@ -321,6 +324,16 @@ async fn shell_creation_returns_a_qualified_address_on_secondary_only() -> Resul
 #[tokio::test]
 #[ignore = "requires Rex and /bin/sh"]
 async fn resume_recovers_a_returning_socket_and_keeps_the_live_terminal() -> Result<()> {
+    returning_socket(false).await
+}
+
+#[tokio::test]
+#[ignore = "requires Rex and /bin/sh"]
+async fn manual_retry_recovers_only_the_requested_socket() -> Result<()> {
+    returning_socket(true).await
+}
+
+async fn returning_socket(manual: bool) -> Result<()> {
     timeout(Duration::from_secs(10), async {
         let (one, _client, target) = Fixture::start("STILL_LIVE").await?;
         let (two, _other, _) = Fixture::start("SECONDARY").await?;
@@ -338,7 +351,11 @@ async fn resume_recovers_a_returning_socket_and_keeps_the_live_terminal() -> Res
         }
         std::os::unix::fs::symlink(&two.socket, &link)?;
         let start = tokio::time::Instant::now();
-        resume_connections();
+        if manual {
+            worker.retry_server("work")?;
+        } else {
+            resume_connections();
+        }
         let restored = wait(&worker, |s| s.sessions.len() == 2).await?;
         eprintln!("Resume to visible secondary catalog: {:?}", start.elapsed());
         assert!(start.elapsed() < Duration::from_millis(400));
@@ -428,6 +445,38 @@ async fn foreground_resize_burst() -> Result<()> {
     }
     for cols in 80..240 {
         worker.send(Command::Resize(target.clone(), cols, 30))?;
+    }
+    let visit = ReviewAgentRoute {
+        target: target.clone(),
+        serial: 5,
+    };
+    for cols in 80..240 {
+        worker.send(Command::ReviewAgentResize(visit.clone(), cols, 30))?;
+    }
+    for rows in 10..170 {
+        worker.send(Command::ReviewTuicrResize(target.clone(), 80, rows))?;
+    }
+    for _ in 0..160 {
+        worker.send(Command::ReviewAgentViewport(
+            visit.clone(),
+            ViewportChange::Scroll(1),
+        ))?;
+    }
+    for _ in 0..160 {
+        worker.send(Command::ReviewTuicrViewport(
+            target.clone(),
+            ViewportChange::Scroll(-1),
+        ))?;
+    }
+    let wheel = || TerminalInput::WheelNotches {
+        cell: (1, 2),
+        lines: 1,
+    };
+    for _ in 0..160 {
+        worker.send(Command::ReviewAgentInput(visit.clone(), wheel()))?;
+    }
+    for _ in 0..160 {
+        worker.send(Command::ReviewTuicrInput(target.clone(), wheel()))?;
     }
     worker.send(Command::Select(target, 1))?;
     Ok(())
@@ -543,4 +592,291 @@ fn foreground_scroll_respects_visit_and_reversal_boundaries() {
     assert!(slot.lock().unwrap().take().is_some());
     assert!(tail.enqueue(8, scroll(2, -1)).is_some());
     drop(reverse);
+}
+
+#[tokio::test]
+#[ignore = "requires Rex and /bin/sh"]
+async fn interrupted_auxiliary_preview_recovers_with_its_search() -> Result<()> {
+    use tokio::{
+        io::copy_bidirectional,
+        net::{UnixListener, UnixStream},
+    };
+    let (rex, _client, target) = Fixture::start("AUXILIARY").await?;
+    let proxy = rex._dir.path().join("aux.sock");
+    let listener = UnixListener::bind(&proxy)?;
+    let endpoint = crate::protocol::Endpoint::Unix(proxy.to_string_lossy().into_owned());
+    let local = tokio::task::LocalSet::new();
+    timeout(
+        Duration::from_secs(6),
+        local.run_until(async {
+            let mut reader = PreviewReader::start(&endpoint, Arc::new(|| {}));
+            reader.select(Some(target.clone()));
+            let mut tasks = Vec::new();
+            for _ in 0..2 {
+                let (mut local, _) = listener.accept().await?;
+                let mut remote = UnixStream::connect(&rex.socket).await?;
+                tasks.push(tokio::task::spawn_local(async move {
+                    let _ = copy_bidirectional(&mut local, &mut remote).await;
+                }));
+            }
+            reader.frames.changed().await?;
+            reader.search(crate::worker::SearchAction::Query {
+                revision: 51,
+                text: "AUXILIARY".into(),
+            });
+            let found =
+                |value: &Option<(u64, Result<crate::terminal_screen::TerminalFrame, String>)>| {
+                    matches!(value, Some((_, Ok(frame))) if frame.target == target
+                && frame.search.as_ref().is_some_and(|search| search.revision == 51
+                    && search.result.as_ref().is_ok_and(|r| r.count > 0)))
+                };
+            drop(reader.frames.wait_for(found).await?);
+            // Interrupt only the data socket. The Rex process and session remain live.
+            drop(listener);
+            fs::remove_file(&proxy)?;
+            std::os::unix::fs::symlink(&rex.socket, &proxy)?;
+            tasks.pop().unwrap().abort();
+            drop(
+                reader
+                    .frames
+                    .wait_for(|value| matches!(value, Some((_, Err(_)))))
+                    .await?,
+            );
+            drop(reader.frames.wait_for(found).await?);
+            Ok(())
+        }),
+    )
+    .await
+    .context("Auxiliary terminal stayed disconnected")?
+}
+
+#[tokio::test]
+async fn auxiliary_preview_stops_retrying_when_hidden_or_exhausted() -> Result<()> {
+    use tokio::net::UnixListener;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("dead.sock");
+    let listener = UnixListener::bind(&path)?;
+    let endpoint = crate::protocol::Endpoint::Unix(path.to_string_lossy().into_owned());
+    let local = tokio::task::LocalSet::new();
+    timeout(Duration::from_secs(9), local.run_until(async {
+        let mut reader = PreviewReader::start(&endpoint, Arc::new(|| {}));
+        for (block, attempts) in [("hidden", 1), ("visible", 3)] {
+            reader.select(Some(Target { session: "session".into(), block: block.into() }));
+            let current = reader.epoch();
+            for _ in 0..attempts {
+                drop(listener.accept().await?);
+                reader.frames.changed().await?;
+                ensure!(matches!(&*reader.frames.borrow(), Some((epoch, Err(_))) if *epoch == current));
+            }
+            if block == "hidden" {
+                reader.select(None);
+            }
+            ensure!(timeout(Duration::from_millis(750), listener.accept()).await.is_err());
+        }
+        Ok(())
+    })).await?
+}
+
+#[tokio::test]
+#[ignore = "requires Rex and /bin/sh"]
+async fn hidden_preview_suspends_and_recovers_only_in_data_saver() -> Result<()> {
+    check_hidden_preview(PreviewCase::Background).await
+}
+
+#[tokio::test]
+#[ignore = "requires Rex and /bin/sh"]
+async fn hidden_preview_while_reading_another_workspace() -> Result<()> {
+    check_hidden_preview(PreviewCase::Workspace).await
+}
+
+#[tokio::test]
+#[ignore = "requires Rex and /bin/sh"]
+async fn review_preview_waits_for_fresh_output_after_data_saver() -> Result<()> {
+    check_hidden_preview(PreviewCase::Review).await
+}
+
+#[tokio::test]
+#[ignore = "requires Rex and /bin/sh"]
+async fn hidden_preview_bounds_large_bursts_during_grace() -> Result<()> {
+    check_hidden_preview(PreviewCase::Burst).await
+}
+
+enum PreviewCase {
+    Background,
+    Workspace,
+    Review,
+    Burst,
+}
+
+async fn check_hidden_preview(case: PreviewCase) -> Result<()> {
+    let another_workspace = matches!(case, PreviewCase::Workspace);
+    let command = !matches!(case, PreviewCase::Review);
+    let burst = matches!(case, PreviewCase::Burst);
+    use crate::polling::PreviewInterest;
+    use tokio::{
+        io::copy_bidirectional,
+        net::{UnixListener, UnixStream},
+    };
+    let (rex, mut client, target) = Fixture::start("BACKGROUND").await?;
+    let proxy = rex._dir.path().join("hidden.sock");
+    let listener = UnixListener::bind(&proxy)?;
+    let endpoint = crate::protocol::Endpoint::Unix(proxy.to_string_lossy().into_owned());
+    let local = tokio::task::LocalSet::new();
+    timeout(
+        Duration::from_secs(8),
+        local.run_until(async {
+            let visible = PreviewInterest {
+                visible: true,
+                saver: true,
+                command_hidden: false,
+            };
+            let hidden = PreviewInterest {
+                visible: another_workspace,
+                command_hidden: another_workspace,
+                saver: true,
+            };
+            let (activity, interest) = watch::channel(visible);
+            let mut reader = PreviewReader::start_observing(
+                &endpoint,
+                Arc::new(|| {}),
+                interest,
+                if burst {
+                    Duration::from_secs(15)
+                } else {
+                    Duration::from_millis(150)
+                },
+                command,
+            );
+            reader.select(Some(target.clone()));
+            let mut sockets = Vec::new();
+            for _ in 0..2 {
+                let (mut mobile, _) = listener.accept().await?;
+                let mut host = UnixStream::connect(&rex.socket).await?;
+                sockets.push(tokio::task::spawn_local(async move {
+                    let _ = copy_bidirectional(&mut mobile, &mut host).await;
+                }));
+            }
+            reader.frames.changed().await?;
+            reader.search(crate::worker::SearchAction::Query {
+                revision: 77,
+                text: "BACKGROUND".into(),
+            });
+            let found =
+                |value: &Option<(u64, Result<crate::terminal_screen::TerminalFrame, String>)>| {
+                    matches!(value, Some((_, Ok(frame))) if frame.target == target
+                && frame.search.as_ref().is_some_and(|s| s.revision == 77
+                    && s.result.as_ref().is_ok_and(|r| r.count > 0)))
+                };
+            drop(reader.frames.wait_for(found).await?);
+            activity.send_replace(hidden);
+            sleep(Duration::from_millis(35)).await;
+            activity.send_replace(visible);
+            sleep(Duration::from_millis(175)).await;
+            ensure!(
+                sockets.iter().all(|s| !s.is_finished()),
+                "Quick app switch dropped a stream"
+            );
+            activity.send_replace(hidden);
+            // Command can be covered long before the first output arrives.
+            // A delayed burst must not buy another full grace period.
+            if !another_workspace {
+                client.event(&target, paste("quiet\n")).await?;
+            }
+            sleep(Duration::from_millis(250)).await;
+            ensure!(
+                sockets.iter().all(|s| !s.is_finished()),
+                "Idle session would redownload its snapshot"
+            );
+            let lines = if burst { 425 } else { 30 };
+            for _ in 0..lines {
+                client
+                    .event(
+                        &target,
+                        paste(&format!("BACKGROUND {}\n", "x".repeat(3000))),
+                    )
+                    .await?;
+            }
+            for socket in sockets {
+                timeout(Duration::from_secs(1), socket)
+                    .await
+                    .context("Hidden data socket remained open")??;
+            }
+            ensure!(
+                found(&reader.frames.borrow_and_update()),
+                "Suspension discarded the last screen"
+            );
+            ensure!(
+                matches!(&*reader.frames.borrow(), Some((_, Ok(frame))) if frame.paused),
+                "Input still enabled for a frozen terminal"
+            );
+            ensure!(
+                timeout(Duration::from_millis(200), listener.accept())
+                    .await
+                    .is_err()
+            );
+            // Hold the new control socket after resume so the stale screen is
+            // observable before the first fresh terminal snapshot arrives.
+            activity.send_replace(visible);
+            let (mut mobile, _) = listener.accept().await?;
+            ensure!(reader.paused());
+            let frozen = reader.frames.borrow().as_ref().unwrap().1.as_ref().unwrap().clone();
+            ensure!(!frozen.live_for(&target));
+            let mut host = UnixStream::connect(&rex.socket).await?;
+            drop(listener);
+            fs::remove_file(&proxy)?;
+            std::os::unix::fs::symlink(&rex.socket, &proxy)?;
+            tokio::task::spawn_local(async move {
+                let _ = copy_bidirectional(&mut mobile, &mut host).await;
+            });
+            reader.frames.changed().await?;
+            ensure!(
+                found(&reader.frames.borrow()),
+                "Lost active search on foreground"
+            );
+            ensure!(matches!(&*reader.frames.borrow(), Some((_, Ok(frame))) if !frame.paused));
+            Ok(())
+        }),
+    )
+    .await?
+}
+
+#[tokio::test]
+#[ignore = "requires Rex and /bin/sh"]
+async fn preview_selection_keeps_the_last_drag_before_copy() -> Result<()> {
+    use crate::terminal_screen::SelectionPointer;
+    let (rex, _client, target) = Fixture::start("SELECTED").await?;
+    let endpoint = crate::protocol::Endpoint::Unix(rex.socket.clone());
+    let local = tokio::task::LocalSet::new();
+    timeout(Duration::from_secs(6), local.run_until(async {
+        let mut reader = PreviewReader::start(&endpoint, Arc::new(|| {}));
+        reader.select(Some(target));
+        reader.frames.wait_for(|update| {
+            matches!(update, Some((_, Ok(frame))) if frame.contents().contains("SELECTED"))
+        }).await?;
+        let pointer = |x| SelectionPointer {
+            x,
+            y: 5.0,
+            cell_width: 10.0,
+            cell_height: 20.0,
+            at: std::time::Instant::now(),
+            rectangle: false,
+            clicks: 1,
+        };
+        let send = |event| reader.selection(SelectionAction::Pointer(event));
+        send(SelectionEvent::Press(pointer(1.0)));
+        // Hold the local preview task until every sample and Copy are queued.
+        for i in 0..256 {
+            send(SelectionEvent::Drag(pointer(12.0 + i as f32 / 10.0)));
+        }
+        send(SelectionEvent::Drag(pointer(79.0)));
+        send(SelectionEvent::Release);
+        let (reply, result) = oneshot::channel();
+        reader.selection(SelectionAction::Copy(reply));
+        send(SelectionEvent::Cancel);
+        let (after, cleared) = oneshot::channel();
+        reader.selection(SelectionAction::Copy(after));
+        assert_eq!(result.await?.unwrap().as_deref(), Some("SELECTED"));
+        assert_eq!(cleared.await?.unwrap(), None);
+        Ok(())
+    })).await?
 }

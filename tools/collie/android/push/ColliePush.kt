@@ -27,6 +27,7 @@ internal class ColliePush(
     private val app = activity.applicationContext
     private var request = ""
     private var current = ""
+    private var labels = emptyMap<String, String>()
     private var pending: JSONObject? = null
     private var renewed = app.store().getLong("renewed", 0L)
     var ready = false
@@ -47,7 +48,16 @@ internal class ColliePush(
         val servers = feeds.keys().asSequence().sorted().toList()
         val eligible = enabled && servers.isNotEmpty() && servers.all { feeds.getJSONObject(it).optBoolean("hq") }
         val key = if (eligible) servers.joinToString { it + "/" + feeds.getJSONObject(it).getString("scope") } else "-"
-        if (current == key) return
+        val nextLabels = if (eligible) servers.associateWith {
+            feeds.getJSONObject(it).optString("label")
+        } else emptyMap()
+        val renamed = labels != nextLabels
+        labels = nextLabels
+        if (current == key) {
+            // A rename leaves the binding and any in-flight registration intact.
+            if (renamed && ready) runCatching { updateLabels(app.devices()) }
+            return
+        }
         close()
         current = key
         val stored = runCatching { app.devices() }.getOrDefault(JSONObject())
@@ -55,6 +65,7 @@ internal class ColliePush(
             stored.optJSONObject(it)?.optString("scope") == feeds.getJSONObject(it).getString("scope")
         }
         if (same && !storeChanged() && System.currentTimeMillis() - renewed in 0L..86400000L) {
+            runCatching { updateLabels(stored) }
             ready = true
             changed(true)
             return
@@ -82,7 +93,8 @@ internal class ColliePush(
         runCatching {
             FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
                 if (request != id) return@addOnCompleteListener
-                if (!task.isSuccessful) {
+                val project = FirebaseApp.getInstance().options.projectId
+                if (!task.isSuccessful || project.isNullOrBlank()) {
                     finish(false)
                     return@addOnCompleteListener
                 }
@@ -95,11 +107,9 @@ internal class ColliePush(
                             .put("binding", UUID.randomUUID().toString().replace("-", ""))
                             .put("secret", ByteArray(32).also { SecureRandom().nextBytes(it) }.encode())
                     devices.put(server, device)
-                    val registration = JSONObject(device.toString()).apply {
-                        remove("scope")
-                        put("token", task.result)
-                        put("project", FirebaseApp.getInstance().options.projectId)
-                    }
+                    val registration = JSONObject(pushRegistration(
+                        device::getString, task.result, project,
+                    ))
                     registrations.put(server, JSONObject().put("scope", scope).put("registration", registration))
                 }
                 pending = devices
@@ -112,10 +122,19 @@ internal class ColliePush(
         if (request.isNotEmpty() && command.optString("request") == request) finish(command.optBoolean("ok"))
     }
 
+    private fun updateLabels(devices: JSONObject) {
+        if (labels.all { (id, label) -> devices.optJSONObject(id)?.optString("label") == label }) return
+        app.store().edit().putString("devices", encryptedDevices(devices)).apply()
+    }
+
+    private fun encryptedDevices(devices: JSONObject): String {
+        for ((id, label) in labels) devices.getJSONObject(id).put("label", label)
+        return CollieCredentialCrypto.crypt("push", true, devices.toString().toByteArray()).encode()
+    }
+
     private fun finish(success: Boolean) {
         ready = success && runCatching {
-            val encrypted = CollieCredentialCrypto.crypt("push", true, checkNotNull(pending).toString().toByteArray())
-            app.store().edit().putString("devices", encrypted.encode())
+            app.store().edit().putString("devices", encryptedDevices(checkNotNull(pending)))
                 .putLong("renewed", System.currentTimeMillis()).remove("refresh").commit()
         }.getOrDefault(false)
         if (!ready) app.store().edit().remove("devices").apply()
@@ -145,8 +164,10 @@ class CollieMessaging : FirebaseMessagingService() {
             val local = payload.getString("id")
             val id = if (server.isEmpty()) local else "~rx.$server~$local"
             require('~' !in local && CollieNotificationDelivery.idPattern.matches(id))
-            if (devices().optJSONObject(server)?.optString("binding") == binding) {
-                CollieNotificationDelivery.show(this, id, device.getString("scope"), payload.getString("title"), payload)
+            val active = devices().optJSONObject(server) ?: return
+            if (active.optString("binding") == binding) {
+                CollieNotificationDelivery.show(this, id, active.getString("scope"),
+                    payload.getString("title"), active.optString("label"), payload)
             }
         }
     }

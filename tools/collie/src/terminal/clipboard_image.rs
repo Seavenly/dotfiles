@@ -53,6 +53,13 @@ pub(super) fn stage(
     stage_image(s, visit, revision, tx, || Ok(image));
 }
 
+pub(super) fn hq_available(s: &State, target: &collie::backend::Target) -> bool {
+    let server = collie::server_id::server_of(&target.session);
+    s.hq_worker.as_ref().is_some_and(|worker| {
+        worker.last_read_for(server).is_some() && worker.error_for(server).is_none()
+    }) && s.clipboard_image.wake.is_some()
+}
+
 pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
     let revision = s.terminal_interaction_revision;
     let options =
@@ -73,6 +80,16 @@ pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
                 return;
             }
         };
+        if matches!(&visit, RoutedTerminal::Main(_)) && !hq_available(s, visit.target()) {
+            if super::file_upload::uploading(s) {
+                navigation::set_feedback(s, "A file is already being uploaded to Rex.".into(), tx);
+            } else if super::input_target(s).as_ref() == Some(visit.target()) {
+                super::file_upload::upload(s, visit.target().clone(), file, tx);
+            } else {
+                navigation::set_feedback(s, "Reconnect the terminal to attach an image.".into(), tx);
+            }
+            return;
+        }
         tx.focus_when_shown(visit.focus(), false);
         stage_image(s, visit, revision, tx, move || read_image(file));
     });

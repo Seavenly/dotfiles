@@ -27,7 +27,7 @@ pub(super) fn view(
         );
     }
     match &r.detail {
-        Detail::Overview => body.child(overview_panes(s, key, local, linked)),
+        Detail::Overview => body.child(overview_panes(s, key, local, linked, touch_controls)),
         Detail::Diff(diff) => patch_panes(
             s,
             body,
@@ -124,7 +124,7 @@ fn horizontal() -> El {
     row().w_full().grow(1.0).min_w(0.0).min_h(0.0)
 }
 
-fn overview_panes(s: &State, key: Option<&str>, local: bool, linked: bool) -> El {
+fn overview_panes(s: &State, key: Option<&str>, local: bool, linked: bool, touch: bool) -> El {
     let r = &s.review;
     if local {
         return if r.pending {
@@ -145,6 +145,7 @@ fn overview_panes(s: &State, key: Option<&str>, local: bool, linked: bool) -> El
             r,
             key,
             s.hq_worker.is_some() && matches!(s.snapshot.connection, Connection::Online(_)),
+            touch,
         )
         .padding(1.0)
         .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS))

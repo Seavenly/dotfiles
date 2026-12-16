@@ -14,7 +14,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -644,7 +644,7 @@ pub struct Worker {
 
 #[derive(Clone)]
 struct Member {
-    #[cfg(any(all(target_os = "android", collie_webview), test))]
+    retry_archive: Arc<AtomicBool>,
     refresh: mpsc::SyncSender<()>,
     commands: mpsc::SyncSender<(String, Action)>,
     update: Arc<Mutex<servers::Latest>>,
@@ -660,10 +660,9 @@ struct Member {
 impl Worker {
     #[cfg(all(target_os = "android", collie_webview))]
     pub(crate) fn register_push(&self, registration: serde_json::Value) -> Result<bool> {
-        let response: serde_json::Value = self.client_for("")?.post_json(
-            "/v1/push/register",
-            Some(registration),
-        )?;
+        let response: serde_json::Value = self
+            .client_for("")?
+            .post_json("/v1/push/register", Some(registration))?;
         Ok(response["registered"] == true)
     }
 
@@ -696,6 +695,23 @@ impl Worker {
         Self::with_client(Client::with_token(origin, token)?, wake, observe)
     }
 
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn reopen_if_changed(
+        &self,
+        server: &str,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Option<Self>> {
+        let current = &self.member(server)?.client;
+        let Some(path) = &current.token_file else {
+            return Ok(None);
+        };
+        let next = Client::new(&current.origin, path)?;
+        if next.authorization == current.authorization {
+            return Ok(None);
+        }
+        Self::with_client(next, wake, |_| {}).map(Some)
+    }
+
     fn with_client(
         client: Client,
         wake: impl Fn() + Send + Sync + 'static,
@@ -717,9 +733,10 @@ impl Worker {
         let wake = Arc::new(wake);
         let attention_wake = wake.clone();
         let archive_wake = wake.clone();
-        let (refresh_archive, archive) = archive::start(client.clone(), move || archive_wake())?;
+        let retry_archive = Arc::new(AtomicBool::new(false));
+        let (refresh_archive, archive) =
+            archive::start(client.clone(), retry_archive.clone(), move || archive_wake())?;
         let (refresh_attention, attention_requests) = mpsc::sync_channel(1);
-        #[cfg(any(all(target_os = "android", collie_webview), test))]
         let refresh = refresh_attention.clone();
         let branch_wake = wake.clone();
         let branch_client = client.clone();
@@ -767,7 +784,7 @@ impl Worker {
             .spawn(move || {
                 let mut previous = None;
                 let mut validator = SnapshotValidator::default();
-                let mut missed_read = false;
+                let mut misses = 0u8;
                 loop {
                     let result = attention_client
                         .poll_attention(Duration::from_secs(3), &mut validator)
@@ -781,8 +798,8 @@ impl Worker {
                         attention_read.store(now, Ordering::Relaxed);
                     }
                     // Once HQ is ready, a single missed read can clear on the next poll.
-                    let visible = healthy || missed_read || !matches!(previous, Some(Ok(_)));
-                    missed_read = !healthy;
+                    misses = if healthy { 0 } else { misses.saturating_add(1) };
+                    let visible = misses != 1 || !matches!(previous, Some(Ok(_)));
                     if visible
                         && let Some(result) = result.transpose()
                         && previous.as_ref() != Some(&result)
@@ -802,13 +819,9 @@ impl Worker {
                     {
                         let _ = refresh_archive.try_send(version.clone());
                     }
-                    let polling = crate::polling::current();
+                    let (active, background) = crate::polling::current().attention_retry(misses);
                     if matches!(
-                        passive_read(
-                            &attention_requests,
-                            polling.attention(),
-                            Some(polling.background_attention()),
-                        ),
+                        passive_read(&attention_requests, active, Some(background)),
                         Err(mpsc::RecvTimeoutError::Disconnected)
                     ) {
                         break;
@@ -860,7 +873,7 @@ impl Worker {
             })?;
         Ok(Self::group(
             vec![Member {
-                #[cfg(any(all(target_os = "android", collie_webview), test))]
+                retry_archive,
                 refresh,
                 commands,
                 update,
@@ -1253,6 +1266,7 @@ pub(crate) struct Client {
     pub(crate) server: String,
     pub(crate) origin: String,
     pub(crate) authorization: String,
+    token_file: Option<std::path::PathBuf>,
     pub(crate) agent: ureq::Agent,
 }
 
@@ -1426,7 +1440,9 @@ pub(crate) fn check_forwarded_attention(origin: &str, token: &str) -> Result<()>
 impl Client {
     fn new(origin: &str, token_file: &std::path::Path) -> Result<Self> {
         let token = std::fs::read_to_string(token_file).context("Cannot read HQ token file")?;
-        Self::with_token(origin, token.trim())
+        let mut client = Self::with_token(origin, token.trim())?;
+        client.token_file = Some(token_file.to_owned());
+        Ok(client)
     }
 
     fn with_token(origin: &str, token: &str) -> Result<Self> {
@@ -1445,6 +1461,7 @@ impl Client {
             server: String::new(),
             origin: origin.trim_end_matches('/').to_owned(),
             authorization: format!("Bearer {token}"),
+            token_file: None,
             agent: ureq::Agent::config_builder()
                 .max_redirects(0)
                 .proxy(None)

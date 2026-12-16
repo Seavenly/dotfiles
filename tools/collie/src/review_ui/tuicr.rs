@@ -76,7 +76,7 @@ impl State {
             .as_ref()?
             .as_ref()
             .ok()
-            .filter(|frame| &frame.target == target)
+            .filter(|frame| frame.live_for(target))
             .map(|_| (target, self.review.tuicr_serial))
     }
 

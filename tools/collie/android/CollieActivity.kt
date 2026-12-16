@@ -3,10 +3,14 @@ package dev.collie.prototype
 import android.animation.ValueAnimator
 import android.content.Intent
 import android.graphics.Rect
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BadParcelableException
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.Parcelable
 import android.view.KeyEvent
 import android.window.OnBackInvokedCallback
@@ -99,10 +103,55 @@ class CollieActivity : RuneActivity() {
         return true
     }
 
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private external fun networkAvailable()
+    private external fun setMetered(metered: Boolean, known: Boolean)
+
+    private fun watchNetwork() {
+        if (networkCallback != null) return
+        val manager = getSystemService(ConnectivityManager::class.java) ?: return
+        try {
+            // onStart already wakes offline workers. Ignore the initial report
+            // of that same network, but accept a handoff or a return after loss.
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                private var current = manager.activeNetwork
+
+                override fun onAvailable(network: Network) {
+                    if (networkCallback !== this || current == network) return
+                    current = network
+                    setMetered(true, false)
+                    networkAvailable()
+                }
+
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                    if (networkCallback !== this || current != network) return
+                    setMetered(!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED), true)
+                }
+
+                override fun onLost(network: Network) {
+                    if (networkCallback !== this || current != network) return
+                    current = null
+                    setMetered(true, false)
+                }
+            }
+            manager.registerDefaultNetworkCallback(callback, Handler(mainLooper))
+            networkCallback = callback
+        } catch (_: RuntimeException) {
+            // Android can deny callback registration. Timed retries still run.
+        }
+    }
+
+    private fun stopWatchingNetwork() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
+    }
+
     override fun onStart() {
         super.onStart()
         activityStarted = true
         setActivityVisible(true)
+        watchNetwork()
         web?.setActivityStarted(true)
     }
 
@@ -110,13 +159,11 @@ class CollieActivity : RuneActivity() {
         setReducedMotion(!ValueAnimator.areAnimatorsEnabled())
         super.onResume()
         alerts.resume()
-        updates.resume()
     }
 
     override fun onPause() {
         scrollGesture.reset()
         alerts.pause()
-        updates.pause()
         super.onPause()
     }
 
@@ -129,6 +176,8 @@ class CollieActivity : RuneActivity() {
     }
 
     // Sample on demand when Settings opens or the user taps Start or Refresh.
+    fun collieElapsedSeconds(): Long = android.os.SystemClock.elapsedRealtime() / 1000L
+
     fun collieNetworkBytes(): Long {
         val uid = android.os.Process.myUid()
         val received = android.net.TrafficStats.getUidRxBytes(uid)
@@ -142,6 +191,7 @@ class CollieActivity : RuneActivity() {
 
     override fun onStop() {
         activityStarted = false
+        stopWatchingNetwork()
         setActivityVisible(false)
         web?.setActivityStarted(false)
         super.onStop()
@@ -176,7 +226,9 @@ class CollieActivity : RuneActivity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == HTML_FILE && resultCode == RESULT_OK) {
+        if (requestCode == CollieUpdates.SAVE_APK) {
+            updates.saveResult(if (resultCode == RESULT_OK) data?.data else null)
+        } else if (requestCode == HTML_FILE && resultCode == RESULT_OK) {
             openHtmlDocument(data?.data)
         }
     }
@@ -206,6 +258,7 @@ class CollieActivity : RuneActivity() {
         }
         systemBackCallback = null
         alerts.close()
+        stopWatchingNetwork()
         updates.destroy()
         detachCollieHost()
         web?.clear()

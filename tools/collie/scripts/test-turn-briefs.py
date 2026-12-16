@@ -189,7 +189,13 @@ def verify_codex_source():
             event("SubagentStart", "child-turn", **child)
             event("UserPromptSubmit", "child-turn", **child)
             event("UserPromptSubmit", "sibling-turn", **sibling)
-            assert delegation() == {"started": 2, "returned": 0}, "One turn per child should appear under its parent"
+            def expected_progress(returned):
+                return {"started": 2, "returned": returned, "children": [
+                    {"id": sibling["agent_id"], "returned": 0},
+                    {"id": child["agent_id"], "returned": returned},
+                ]}
+
+            assert delegation() == expected_progress(0), "One turn per child should appear under its parent"
             with open_db() as db:
                 row = db.execute("SELECT phase, turn FROM agent_activity WHERE agent = ?", (agent,)).fetchone()
                 root_turn = host["hq_activity"].turn_key("completed")
@@ -211,7 +217,7 @@ def verify_codex_source():
             assert open_questions() == {"Root question"}, "A completed child left a stale question"
             event("SubagentStop", "child-turn", "Duplicate child delivery.", **child)
             event("UserPromptSubmit", "child-turn", **child)
-            assert delegation() == {"started": 2, "returned": 1}, "Duplicate and delayed hooks changed progress"
+            assert delegation() == expected_progress(1), "Duplicate and delayed hooks changed progress"
             ask("child-turn", "Late child question", **child)
             assert open_questions() == {"Root question"}, "A retired child turn reopened its question"
             event("Stop", "completed", "Use the wider buffer. ❓ Q1: Ship it?")

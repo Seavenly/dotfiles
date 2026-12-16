@@ -45,8 +45,10 @@ The original connection stays available and can be disconnected.
   [Android setup](android/README.md#connect-another-server).
 
 Collie keeps one list of agents, spaces, pinned tasks, alerts and archived
-conversations. Look for the server name beside a task or type the name in
-Finder. Selecting a task switches the live terminal. Other servers continue
+conversations. Finder, Archive and Notifications show the server name.
+Combine a server name with a search term to narrow the list. For example,
+search for `office release` to find release tasks on the Office server.
+Selecting a task switches the live terminal. Other servers continue
 to supply catalog and alert updates. **New** defaults to the current server.
 Choosing a different server clears the inherited directory and destination
 space. A split stays with its original terminal. Running processes stay
@@ -55,6 +57,8 @@ on the server that created them.
 Use **Make primary** in the server's settings to choose the
 primary HQ. Today, Review and Epic use that source. Disconnecting it leaves
 those feeds unavailable until you reconnect or choose another primary.
+An alert for a daily brief on another server stays in Notifications.
+Make its server primary to open the brief.
 Usage is shown separately per server so a shared subscription is counted once.
 
 The original socket, SSH bundle or Android profile and existing task keys stay
@@ -295,7 +299,8 @@ Once HQ is connected, its background reads can miss one check without changing
 the connection indicator. Repeated failures show **HQ recovering**.
 
 1. In **Command**, expand a space to see its shells, or choose a task under
-   **Agents**. The tabs above the terminal switch between the current space's
+   **Agents**. On touch screens, selecting an agent hides the shell row.
+   Return to a shell from **Spaces**. The tabs switch between the current space's
    shells or show shells across spaces. Agent terminals stay in the Agents
    list. The top navigation shows the four available layouts.
    Open **Sidebar options** to group the agents by space or by status.
@@ -315,7 +320,7 @@ the connection indicator. Repeated failures show **HQ recovering**.
    Use **Right** on an agent without linked PRs to preview its terminal and
    keep the sidebar cursor. Press **Enter** to focus the terminal.
    Use the **Spaces** disclosure to give Agents more room. It remembers its
-   state per profile. Shell tabs remain available above the terminal.
+   state per profile. On desktop, shell tabs remain above the terminal.
    Tracked Claude and Codex tasks move to **Working** after a prompt. A completed
    reply appears under **Done** until you open the task or click its terminal.
    The time beside a tracked task shows how long it has been working or how
@@ -360,7 +365,9 @@ the connection indicator. Repeated failures show **HQ recovering**.
    to switch back. Typing a query or choosing a filter restores the usual
    ranking. Finder also accepts short subsequences of task, space, or folder names.
    Choose **Commands** to search actions and **Tasks** to return to Finder.
-   Both searches keep their own text until you leave search.
+   Both searches keep their own text until you leave search. Use **Page Up**
+   or **Page Down** to move through tasks or commands one page at a time.
+   Page keys stop at the ends of the list. Arrow keys wrap around.
    On Mac, **Command-K** opens Finder, **Command-1** through **Command-9** select
    tabs in the current space, and **Command-I** toggles the inspector. On
    Linux use **Control-Shift** in place of **Command**.
@@ -589,7 +596,8 @@ the connection indicator. Repeated failures show **HQ recovering**.
    available checkout to open its shell or reuse a terminal already at that path.
    **Archive** filters archived Claude and Codex sessions by provider, task
    title, checkout, saved update, or parked note. With search focused, use
-   Up and Down to choose a session and Enter to resume that conversation.
+   **Up** and **Down** to choose a session, **Page Up** and **Page Down**
+   to move a page at a time, and **Enter** to resume that conversation.
    Visibility, grouping, and fold preferences are saved on this
    device. Drag either Command divider to resize its pane. On a focused
    divider, the arrow keys adjust its width and Home restores the default.
@@ -679,18 +687,40 @@ the connection indicator. Repeated failures show **HQ recovering**.
    checkouts and linked worktrees under `$COLLIE_PROJECTS_DIR`, `$PROJECTS_DIR`,
    or `~/dev` on the host, in that order. **Rescan** refreshes the inventory.
 
-Collie retries the connected Rex socket after an interruption. **Reconnect**
-tries immediately. **Catalog delayed** means Collie is retrying the session
-list. An attached terminal stays usable while its Rex control connection is
+Collie retries automatically after a Rex interruption. Choose **Retry now**
+in the terminal or under **Servers** to skip the wait for that server. A
+late retry leaves a recovered session intact. **Reconnect** in connection
+details deliberately restarts the connection. **Catalog delayed** means
+Collie is retrying the session list. An attached terminal stays usable while its Rex control connection is
 healthy. If the SSH tunnel from `scripts/run-mac.sh` itself exits,
 quit and rerun that launcher to establish a new tunnel.
+
+## Agent usage
+
+On wide desktop windows, choose **Usage** beside the connection status.
+At any width, search Commands for **Agent usage**. On Android open
+**Details → Usage**. When several HQ servers are connected, switch between
+their account limits inside the dialog without switching terminals.
+Use **Home**, **End**, **Page Up** and **Page Down** to read long lists in
+Usage and Settings. If a refresh fails, Collie shows the error above the
+last available reading. Choose **Refresh** to try again.
+
+Opening the dialog can reuse the last Codex reading for 45 seconds. With
+the matching HQ installed, **Refresh** requests a fresh reading. Claude
+limits come from the last status line update on that host. See
+[Android account limits](android/README.md#account-limits) for setup.
 
 ## Agent questions, waits, and reports
 
 Run the HQ service under the same account as Rex. On a Mac that runs its own
 Rex server, use `./scripts/install-hq-mac.sh` (see
 [Run Rex on the same Mac](#run-rex-on-the-same-mac)). On Linux with a systemd
-user manager, install it as follows.
+user manager, use the commands below. Before upgrading an existing HQ,
+you can run `python3 scripts/test-hq-schema.py --check-copy ~/.local/state/collie-hq/attention.sqlite3`
+to test the migration on an in-memory copy. This leaves the original database
+unchanged. Keep a separate backup before upgrading. If HQ reports a database
+version newer than it supports, update the host and all its Python modules
+together. Leave the database version intact.
 
 ```sh
 for module in scripts/hq_*.py; do
@@ -784,6 +814,9 @@ choice for the profile.
 Options included by Claude or Codex appear on the question.
 Use the provider's terminal to answer its prompt.
 New questions from the provider hooks also appear under **Notifications**.
+Choose **Open notifications** or **Search notifications** in the command
+palette from any workspace. Search matches loaded titles, messages and
+sources. Turn on **History** to include dismissed alerts.
 On Mac, enable **Mac alerts** in Notifications to receive banners for agent
 requests and ready waits while Collie is in the background. Choosing a banner
 follows the same request or wait as opening it inside Collie.
@@ -1315,8 +1348,24 @@ server using Rune's headless runtime.
 Run `python3 scripts/test-catalog-recovery.py ./target/debug/collie artifacts/catalog-recovery`
 to interrupt only the catalog connection. Add `timeout` to test an
 unanswered request while the active terminal keeps accepting input.
+Use `preview-retry` to drop a live terminal stream, refuse the first reattach,
+and verify recovery with one copy of the typed text and the original control connection.
 Use `mutation` to withhold the reply to a saved rename and verify that
 Collie reconnects to the original terminal with the updated session name.
+
+Before releasing changes to connection handling, run the full recovery suite
+and the multi-server checks against the same debug binary with Rex on `PATH`.
+
+```sh
+python3 scripts/test-catalog-recovery.py target/debug/collie artifacts/recovery all
+python3 scripts/test-multi-server.py target/debug/collie artifacts/multi-server
+```
+
+Each recovery scenario gets a temporary Rex server, an isolated Collie
+profile and its own output folder. The suite stops at the first failure.
+Pass the printed scenario name in place of `all` to repeat that case.
+The multi-server check uses duplicate IDs on two hosts to verify routing,
+including server-name search in Finder, Archive and Notifications.
 
 Set `COLLIE_TEST_LARGE_QUEUE=1` to exercise 1,200 PRs. Set
 `COLLIE_REVIEW_SOAK_SECONDS` to repeat workspace switches, deep links, and
@@ -1355,11 +1404,25 @@ cargo test --locked --features android-client --lib repeated_feed -- --nocapture
 cargo test --locked --features android-client --lib backend::catalog::live -- --ignored
 ```
 
+With `--typing`, the probe measures restoration of a saved terminal, key
+echoes and recovery after an interrupted connection. The 120 ms default
+p95 limit includes the round trip. For a high-latency link, specify the
+total budget, for example `--typing --delay 80 --typing-limit 200` for a
+160 ms round trip plus 40 ms of overhead. The measured excess includes
+the proxy, scheduling and Rex as well as Collie.
+
 The catalog probe counts both directions of a warmed Rex connection before
 SSH. It compares 48 sessions and 56 blocks, checking that the reduced service
 read preserves display names and status records. It reports separate costs
-for full reads, background alert reads and unchanged checks of each. The
-live catalog test starts a private Rex server to check that changes to
+for full reads, background alert reads and unchanged checks of each.
+Set `COLLIE_MEASURE_IDLE=1` when running `test-rex-catalog.py` to also
+measure two automatic desktop polls after the initial attach settles.
+
+On Rex API 24 and later, desktop and Android clients check the session list
+and process change events before reusing details. A missing event, an
+unrecognized change or an explicit refresh triggers a full read. Even
+without events, Collie rechecks details after five polling intervals.
+Older servers continue to receive full reads. The live catalog test starts a private Rex server to check that changes to
 agent status, terminal ownership and the session list invalidate the saved
 result. The SSH fixture counts
 encrypted downstream bytes over TCP for ten nearly identical snapshots.
@@ -1436,6 +1499,14 @@ terminal, switching back to the first, cancellation, and reconnect. Background
 reads carry a generation so obsolete frames and metadata cannot replace the
 current selection. Reader tasks and their connections stop when their worker
 reconnects or closes. Input is never replayed automatically.
+
+For a partial outage, run
+`python3 scripts/test-catalog-recovery.py target/debug/collie /tmp/collie-preview preview-retry`.
+This drops the output stream, rejects its first reattach, and holds the
+next screen while the fixture checks the draft and diagnostics. Run the
+same script with `COLLIE_TEST_CATALOG_TOUCH=1` and mode `reconnect-catalog`
+to interrupt the control connection and let it recover before the screen.
+Both cases check that stale output stays read-only.
 
 ## Review on the Rex host
 
@@ -1920,7 +1991,8 @@ and 200,000 lines.
 
 Open **Today → Brief → Morning ▾ → Engineering brief**. At very narrow
 widths the selector says **Brief ▾**. You can also search for **Engineering
-brief** in the command palette while Today is open. Select **Generate brief**
+brief** in the command palette from Command, Today, Review or Epic.
+Select **Generate brief**
 when you want to spend Codex usage on a fresh web search. There is no schedule.
 Opening Today, changing devices, reading an edition or saving an idea never
 starts research. You can leave the app and check Collie’s notification center
@@ -1929,8 +2001,10 @@ when you return.
 Each edition offers up to six stories and a short theme. It covers AI model
 releases and general AI news, coding tools, product design, engineering practice
 and career development. **Read**, **Watch** and **Listen** open the original
-source. Media stays on the source site. **Details** shows a takeaway and an
-experiment to try. Save a story or its idea separately, adjust a topic's
+source. Media stays on the source site. Tap **Save** on a story to keep it
+in **Saved**. Open **Details** to see the source domain, copy the original
+link or find an experiment to try.
+You can save the idea separately, adjust a topic's
 priority with **More like this** or **Less like this**, or use **Discuss** to
 prepare an editable agent prompt. Review it before starting the agent.
 
@@ -1957,7 +2031,10 @@ All fields are optional. Add a `model` string to pin an available Codex model.
 The first search covers the past week. Later requests look back to the
 last edition, up to 30 days. HQ stores editions, saves and feedback in
 its SQLite database and rejects repeated source URLs, headlines and event
-identifiers. Different coverage of the same news can still slip through
+identifiers. It checks publication dates against the search window and
+recognizes alternate links for YouTube videos, Spotify and Apple Podcasts
+episodes, and abstract, PDF and HTML views of the same arXiv paper revision.
+This also covers previously saved stories. Different coverage of the same news can still slip through
 when the model assigns different identifiers. A source must appear in live
 search results. Summaries are model-generated, so follow the link for
 details. If no stories qualify, the last edition stays available.

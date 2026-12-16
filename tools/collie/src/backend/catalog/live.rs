@@ -59,7 +59,7 @@ async fn an_idle_reader_sees_ownership_status_and_new_sessions() -> Result<()> {
             printf '\033]0;Review pending\007\033]7501;app=codex:state=blocked:kind=task\007'
             while [ ! -f finish ]; do sleep 0.02; done
             printf '\033]7501;app=codex:state=done:kind=task\007'
-            exec /bin/cat"#;
+            read -r hold"#;
         let payload = json!({"initial_windows":[{"layout":{"block":{
             "flavor":"com.superlogical.terminal.shell",
             "options":{"shell":"none", "command":["/bin/sh","-c",command], "cwd":tmp.path()}
@@ -157,9 +157,94 @@ async fn an_idle_reader_sees_ownership_status_and_new_sessions() -> Result<()> {
         let recovered = reader.read(Read::Poll).await?;
         assert_eq!(recovered[0].blocks[0].statuses[0].state, "done");
 
-        control.control.call("session.create", payload).await?;
-        assert_eq!(alerts.read(Read::Alerts).await?.len(), 2);
-        assert_eq!(reader.read(Read::Poll).await?.len(), 2);
+        // Two simultaneous agents with a third, idle session. Both readers
+        // should update just the affected sessions without resetting the deadline.
+        let mut payload = payload;
+        payload["initial_windows"][0]["layout"]["block"]["options"]["command"][2] = json!(
+            r#"printf '\033]0;Waiting\007'
+                read -r trigger
+                printf '\033]0;Both ready\007'
+                read -r hold"#
+        );
+        let mut targets = Vec::new();
+        for _ in 0..2 {
+            let created = control
+                .control
+                .call("session.create", payload.clone())
+                .await?;
+            let target = Target {
+                session: created["session_id"].as_str().context("session ID")?.into(),
+                block: created["initial_windows"][0]["block_ids"][0]
+                    .as_str()
+                    .context("block ID")?
+                    .into(),
+            };
+            control.attach(&target.session).await?;
+            targets.push(target);
+        }
+        // Let Rex sample the new foreground processes before baselining
+        // the catalog. A process change is a real change to a third session.
+        sleep(Duration::from_millis(400)).await;
+        reader.read(Read::Workspace).await?;
+        alerts.read(Read::Alerts).await?;
+        for (source, scope) in [(&mut reader, Read::Poll), (&mut alerts, Read::Alerts)] {
+            let mut sessions = source.read(scope).await?;
+            assert_eq!(sessions.len(), 3);
+            loop {
+                let next = source.read(scope).await?;
+                if Arc::ptr_eq(&sessions, &next)
+                    && next
+                        .iter()
+                        .filter(|s| s.blocks[0].title == "Waiting")
+                        .count()
+                        == 2
+                {
+                    break;
+                }
+                sessions = next;
+                sleep(Duration::from_millis(20)).await;
+            }
+        }
+        for target in targets {
+            control
+                .event(&target, json!({"type":"paste","payload":{"text":"go\n"}}))
+                .await?;
+        }
+        // Both change events must reach each reader before its poll. Title
+        // events may arrive after a title query already sees the new text.
+        for (source, scope) in [(&mut reader, Read::Poll), (&mut alerts, Read::Alerts)] {
+            for _ in 0..2 {
+                timeout(
+                    Duration::from_secs(2),
+                    source.backend.control.service_idle(),
+                )
+                .await
+                .context("Missing terminal title event")??;
+            }
+            let before = source.backend.control.request_count();
+            let refreshed = source.last.as_ref().unwrap().refreshed;
+            let updated = source.read(scope).await?;
+            let count = source.backend.control.request_count() - before;
+            eprintln!("{scope:?} refreshed two of three sessions in {count} RPCs");
+            // The cwd fallback can add one process lookup per terminal.
+            assert!(if scope == Read::Poll {
+                (11..=13).contains(&count)
+            } else {
+                count == 7
+            });
+            assert_eq!(
+                updated
+                    .iter()
+                    .filter(|s| s.blocks[0].title == "Both ready")
+                    .count(),
+                2
+            );
+            assert_eq!(
+                source.last.as_ref().unwrap().refreshed,
+                refreshed,
+                "Idle sessions reread during burst"
+            );
+        }
         // Older servers do not promise the same event semantics.
         let endpoint = Endpoint::Unix(socket.to_owned());
         let legacy = Control::connect_endpoint(&endpoint, 23).await?;

@@ -33,7 +33,7 @@ class Echo(BaseHTTPRequestHandler):
             return
         if self.path.partition("?")[0] == "/v1/attention":
             if self.headers.get("Authorization") != "Bearer " + "a" * 64:
-                self.send_error(401)
+                self.send_error(404 if self.server.android else 401)
                 return
             if (gate := self.server.health_gate) is not None:
                 phase = gate.read_text()
@@ -76,7 +76,7 @@ class Echo(BaseHTTPRequestHandler):
         pass
 
 
-def run(root, stack, binary):
+def run(root, stack, binary, *, android=False):
     rex = shutil.which("rex")
     if rex is None:
         raise RuntimeError("This proof requires Rex")
@@ -119,6 +119,7 @@ def run(root, stack, binary):
     before = sessions()
     endpoint = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Echo))
     endpoint.health_gate = None
+    endpoint.android = android
     endpoint.release_action = root / "release-hq-action" if os.getenv("COLLIE_TEST_HQ_ACTION_CONCURRENCY") else None
     endpoint.attention = {"questions": [{
         "id": QUESTION, "session": created["session_id"],
@@ -140,6 +141,10 @@ def run(root, stack, binary):
     stack.callback(endpoint.shutdown)
     token = root / "fixture token"
     token.write_text("a" * 64)
+    if android:
+        prove_android_preflight(root, stack, socket, token, endpoint.server_port)
+        assert sessions() == before, "Settings check created an extra Rex session"
+        return
     if binary:
         proof = Path("artifacts/hq-read").resolve()
         endpoint.health_gate = root / "hq-read-gate"
@@ -335,7 +340,7 @@ class RelayHandler(socketserver.BaseRequestHandler):
                     self.server.active.difference_update(peers)
 
 
-def prove_ssh_bundle(root, stack, binary, rex_socket, token, hq_port, peer):
+def ssh_fixture(root, stack):
     identity = root / "ssh-fixture"
     identity.mkdir(mode=0o700)
     for name in ("client", "host"):
@@ -372,6 +377,30 @@ LogLevel ERROR
         except OSError:
             assert daemon.poll() is None and time.monotonic() < deadline, log.read_text()
             time.sleep(.04)
+    return identity, port
+
+
+def prove_android_preflight(root, stack, rex_socket, token, hq_port):
+    identity, port = ssh_fixture(root, stack)
+
+    def fingerprint(name):
+        return subprocess.check_output(["ssh-keygen", "-lf", identity / name], text=True).split()[1]
+
+    profile = identity / "profile.json"
+    profile.write_text(json.dumps(dict(
+        host="127.0.0.1", user=getpass.getuser(), port=port, socket=str(rex_socket),
+        fingerprint=fingerprint("host.pub"), hq=dict(port=hq_port, token=token.read_text()),
+    )))
+    env = dict(os.environ, COLLIE_PHONE_PROFILE=str(profile),
+               COLLIE_SSH_PROOF_KEY=str(identity / "client"),
+               COLLIE_SSH_PROOF_WRONG_PIN=fingerprint("client.pub"))
+    subprocess.run(["cargo", "test", "--locked", "--lib", "--features", "android-client",
+                    "android_ssh::tests::settings_preflight_checks_pin_socket_and_hq_before_accepting_a_profile",
+                    "--", "--ignored", "--exact"], env=env, check=True)
+
+
+def prove_ssh_bundle(root, stack, binary, rex_socket, token, hq_port, peer):
+    identity, port = ssh_fixture(root, stack)
     relay = stack.enter_context(SshRelay(port))
     threading.Thread(target=relay.serve_forever, daemon=True).start()
     stack.callback(relay.shutdown)
@@ -466,5 +495,6 @@ LogLevel ERROR
 if __name__ == "__main__":
     with ExitStack() as stack:
         directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="collie-launch-proof-")))
-        binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
-        run(directory, stack, binary)
+        android = sys.argv[1:] == ["--android-preflight"]
+        binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 and not android else None
+        run(directory, stack, binary, android=android)

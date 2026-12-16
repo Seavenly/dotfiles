@@ -16,14 +16,18 @@ MAX_BYTES = 1024 * 1024
 CLAUDE_WINDOWS = {"five_hour": ("5h", 5 * 3600), "seven_day": ("7d", 7 * 86400)}
 
 
+def positive_seconds(value):
+    return value if type(value) is int and 0 < value < 2**63 else None
+
+
 def window(label, used, reset, duration):
     if type(used) not in (int, float) or not 0 <= used <= 100 or not math.isfinite(used):
         return None
     return {
         "label": label,
         "used": used,
-        "resets_at": reset if type(reset) is int and reset > 0 else None,
-        "duration_seconds": duration if type(duration) is int and duration > 0 else None,
+        "resets_at": positive_seconds(reset),
+        "duration_seconds": positive_seconds(duration),
     }
 
 
@@ -136,12 +140,22 @@ def read_claude(root, now):
         return []
     if not isinstance(data, dict) or not isinstance(data.get("windows"), list):
         return []
-    windows = [
-        meter for meter in data["windows"]
-        if isinstance(meter, dict) and type(meter.get("resets_at")) is int and meter["resets_at"] > now
-    ]
-    captured = data.get("captured_at")
-    return [account("claude", windows, captured if type(captured) is int and captured > 0 else None)] if windows else []
+    # Rebuild the same public projection on read. Older or partially written
+    # files can contain invalid meters or fields unrelated to account limits.
+    supported = dict(CLAUDE_WINDOWS.values())
+    windows = []
+    for row in data["windows"]:
+        if not isinstance(row, dict):
+            continue
+        label = row.get("label")
+        if not isinstance(label, str) or label not in supported:
+            continue
+        meter = window(label, row.get("used"), row.get("resets_at"), supported[label])
+        if meter and meter["resets_at"] and meter["resets_at"] > now:
+            windows.append(meter)
+            del supported[label]
+    captured = positive_seconds(data.get("captured_at"))
+    return [account("claude", windows, captured)] if windows else []
 
 
 def setup_claude_statusline(root, config):
@@ -178,10 +192,14 @@ class Reader:
         self.codex = []
         self.message = None
         self.refresh_at = 0
+        self.last_check = None
 
-    def current(self):
+    def current(self, *, refresh=False):
+        requested = time.monotonic()
         with self.lock:
-            if time.monotonic() >= self.refresh_at:
+            # Concurrent refreshes share any check that completed while
+            # they waited for the lock. Normal opens reuse the cached result.
+            if requested >= self.refresh_at or (refresh and (self.last_check is None or requested > self.last_check)):
                 self.refresh_codex()
             return {"accounts": self.codex + read_claude(self.root, int(time.time())), "message": self.message}
 
@@ -197,7 +215,8 @@ class Reader:
                 self.codex = [account("codex", meters, int(time.time()))] if meters else []
             except (OSError, ValueError, subprocess.SubprocessError):
                 self.message = "Could not refresh Codex usage from this host."
-        self.refresh_at = time.monotonic() + (15 if self.message else 45)
+        self.last_check = time.monotonic()
+        self.refresh_at = self.last_check + (15 if self.message else 45)
 
 
 if __name__ == "__main__":

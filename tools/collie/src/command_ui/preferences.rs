@@ -223,6 +223,7 @@ pub(super) struct Preferences {
     pub usage_journal: bool,
     pub desktop_alerts: bool,
     pub data_saver: bool,
+    pub saver_metered_only: bool,
     pub reduce_motion: bool,
 }
 
@@ -278,6 +279,7 @@ impl Default for Preferences {
             usage_journal: false,
             desktop_alerts: false,
             data_saver: false,
+            saver_metered_only: false,
             reduce_motion: false,
         }
     }

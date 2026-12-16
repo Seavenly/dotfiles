@@ -24,6 +24,24 @@ mod rex_completion;
 #[cfg(target_os = "macos")]
 pub(crate) use desktop as system;
 
+pub(crate) fn channel_settings(s: &State) -> Option<El> {
+    let reason = s.blocked_alert_channel?;
+    #[cfg(all(target_os = "android", collie_webview))]
+    if !s.command.desktop_alerts() {
+        return None;
+    }
+    Some(crate::ui::controls::settings_link(
+        "phone-channel-settings",
+        reason,
+        "Android",
+        44.,
+        |_, _| {
+            #[cfg(all(target_os = "android", collie_webview))]
+            android::channel_settings();
+        },
+    ).help("Open Android notification settings for this channel"))
+}
+
 #[cfg(any(collie_webview, test))]
 pub(crate) fn system_alert(event: &collie::hq::Notification) -> bool {
     event.dismissed.is_none()
@@ -102,12 +120,21 @@ pub(crate) fn hide_toasts(s: &mut State) {
     crate::today_ui::dismiss_undo_toast(s);
 }
 
-pub(super) fn toolbar(s: &State, compact: bool) -> Option<El> {
+pub(crate) fn available(s: &State) -> bool {
     #[cfg(target_os = "android")]
     let rex_alerts = s.android.rex_profile().is_some();
     #[cfg(not(target_os = "android"))]
     let rex_alerts = false;
-    if !s.hq_expected() && !rex_alerts {
+    s.hq_expected() || rex_alerts
+}
+
+pub(crate) fn open_search(s: &mut State, tx: &mut Tx) {
+    s.open_notifications(tx);
+    center::begin_search(s, tx);
+}
+
+pub(super) fn toolbar(s: &State, compact: bool) -> Option<El> {
+    if !available(s) {
         return None;
     }
     let unread = s
@@ -198,11 +225,19 @@ fn notification_dot(level: &str) -> El {
     })
 }
 
+fn server_name<'a>(s: &'a State, event: &Notification) -> Option<&'a str> {
+    if !crate::servers::multiple(s) {
+        return None;
+    }
+    crate::servers::name(s, collie::server_id::server_of(&event.id))
+}
+
 fn toast(s: &State, event: &Notification) -> El {
     let id = event.id.clone();
     let open_id = id.clone();
     let open = move |s: &mut State, tx: &mut Tx| open_toast(s, tx, &open_id);
     let action = center::toast_action(s, event);
+    let action = server_name(s, event).map_or_else(|| action.to_owned(), |host| format!("{host} · {action}"));
     let needs_you = center::agent_request(event);
     let dismiss_size = if cfg!(target_os = "android") || s.compact_layout {
         44.0
@@ -264,6 +299,7 @@ fn toast(s: &State, event: &Notification) -> El {
                 .child(label(&event.body).truncate())
                 .child(
                     text(format!("{action} ›"))
+                        .truncate()
                         .font(font(11.0, 550.0))
                         .color(color(theme::LINK)),
                 ),

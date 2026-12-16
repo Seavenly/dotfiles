@@ -131,6 +131,15 @@ impl CommandView {
         self.preferences.data_saver
     }
 
+    pub(crate) fn saver_metered_only(&self) -> bool {
+        self.preferences.saver_metered_only
+    }
+
+    fn apply_data_policy(&self) {
+        #[cfg(all(target_os = "android", collie_webview))]
+        crate::polling::set_saver(self.data_saver(), self.saver_metered_only());
+    }
+
     pub(crate) fn sheet_key_order(&self) -> &[String] {
         &self.preferences.sheet_key_order
     }
@@ -175,8 +184,7 @@ impl CommandView {
         if let Some(path) = &self.path {
             self.preferences = preferences::Preferences::read(path).unwrap_or_default();
         }
-        #[cfg(all(target_os = "android", collie_webview))]
-        crate::polling::set_saver(self.preferences.data_saver);
+        self.apply_data_policy();
         self.inspector.panel = self.preferences.inspector_panel;
     }
 
@@ -240,10 +248,6 @@ impl CommandView {
 
     pub(crate) fn can_write_review_drafts(&self) -> bool {
         self.settings.is_some()
-    }
-
-    pub(crate) fn inspecting_pulls(&self) -> bool {
-        self.inspector() && self.inspector.panel == inspector::Panel::Pulls
     }
 
     pub(crate) fn last_target(&self) -> Option<Target> {
@@ -1862,7 +1866,7 @@ pub(crate) fn sidebar(
             shell_rows,
             group_rows,
             ordinal,
-            sidebar::wanted_archive_height(s, touch_actions),
+            sidebar::wanted_archive_height(s, width, touch_actions),
             touch,
         ))
     } else {
@@ -2191,6 +2195,7 @@ pub(crate) fn workspace_dialog_open(s: &State) -> bool {
         || s.command.repositories.dialog.is_some()
         || s.wait_target.is_some()
         || s.confirm_close.is_some()
+        || s.retry_send.is_some()
         || s.task_cleanup.is_some()
         || s.archive_retention.is_some()
         || s.usage.is_some()
@@ -2216,7 +2221,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if ui_scale::key(s, event, tx) {
         return true;
     }
-    if s.wait_target.is_some() || s.confirm_close.is_some() {
+    if s.wait_target.is_some() || s.confirm_close.is_some() || s.retry_send.is_some() {
         return false;
     }
     // With nothing focused, no element previews the key: the prefix starts here instead.

@@ -92,11 +92,11 @@ def open_db(root):
 
 
 def initialize_db(connection):
-    if connection.execute("PRAGMA user_version").fetchone()[0] >= hq_schema.VERSION:
+    if hq_schema.checked_version(connection) == hq_schema.VERSION:
         return
     with connection:
         connection.execute("BEGIN IMMEDIATE")
-        if connection.execute("PRAGMA user_version").fetchone()[0] >= hq_schema.VERSION:
+        if hq_schema.checked_version(connection) == hq_schema.VERSION:
             return
         hq_schema.apply(connection, """
             CREATE TABLE IF NOT EXISTS questions (
@@ -2991,7 +2991,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/v1/archive" and self.authorized():
             self.send_archive(parse_qs(url.query, keep_blank_values=True))
         elif path == "/v1/usage" and self.authorized():
-            self.send_json(self.server.usage.current())
+            refresh = "no-cache" in {part.strip().lower() for part in self.headers.get("Cache-Control", "").split(",")}
+            self.send_json(self.server.usage.current(refresh=refresh))
         elif path == "/v1/review" and self.authorized():
             self.send_review_feed()
         elif path == "/v1/review/authoring-agents" and self.authorized():
@@ -3101,8 +3102,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"message": str(error)}, status=409)
             else:
                 headers = self.server.diff_context.headers(source)
-                self.respond("text/plain; charset=utf-8", len(patch), headers=headers)
-                self.wfile.write(patch)
+                self.send_body("text/plain; charset=utf-8", patch, headers=headers)
         else:
             self.send_error(404)
 
@@ -3122,7 +3122,10 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError, RecursionError, sqlite3.Error) as error:
             self.send_json({"message": str(error)}, status=409)
         else:
-            self.send_json(data)
+            if query.get("force", ["0"])[0] == "1":
+                self.send_json(data)
+            else:
+                self.send_snapshot(data)
 
     def send_worktree(self, query, patch=False):
         try:
@@ -3166,8 +3169,7 @@ class Handler(BaseHTTPRequestHandler):
                 headers = [header for prefix in ("X-Collie-Git", "X-Rune-Git")
                            for header in zip((f"{prefix}-Base", f"{prefix}-Head"), pinned)] if pinned else []
                 headers.extend(self.server.diff_context.headers(source))
-                self.respond("text/plain; charset=utf-8", len(body), headers=headers)
-                self.wfile.write(body)
+                self.send_body("text/plain; charset=utf-8", body, headers=headers)
             else:
                 self.send_json(value)
 
@@ -3267,7 +3269,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         elif path == "/v1/today/engineering":
             try:
-                self.send_json(self.server.engineering.request(self.read_object()))
+                # Every action returns the updated reading page. Keep long
+                # Unicode editions inside the native reader's decoded limit.
+                page = self.server.engineering.request(self.read_object())
+                body = json.dumps(page, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                self.send_body("application/json", body, compress_page=True)
             except (OSError, ValueError, sqlite3.Error) as error:
                 self.send_json({"message": str(error)}, status=409)
             return
@@ -3622,7 +3628,7 @@ class Handler(BaseHTTPRequestHandler):
         # what we would send, after authorization and all normal refresh work.
         self.send_snapshot_body(json.dumps(value).encode("utf-8"))
 
-    def send_snapshot_body(self, body, *, headers=()):
+    def negotiated_encoding(self, body, headers):
         # Small updates already benefit from SSH's 32 KiB sliding window.
         # Only opt in for larger snapshots, and never recompress on a 304.
         compress = False
@@ -3631,6 +3637,10 @@ class Handler(BaseHTTPRequestHandler):
             compress = any(coding.strip().lower() == "gzip"
                            for header in self.headers.get_all("Accept-Encoding", [])
                            for coding in header.split(","))
+        return compress, headers
+
+    def send_snapshot_body(self, body, *, headers=()):
+        compress, headers = self.negotiated_encoding(body, headers)
         digest = hashlib.sha256(body).hexdigest()
         opaque = f'"gzip-{digest}"' if compress else f'"{digest}"'
         # Compressed bytes can vary between encoders for identical content.
@@ -3652,10 +3662,21 @@ class Handler(BaseHTTPRequestHandler):
         self.respond("application/json", len(body), headers=(("ETag", tag), *headers))
         self.wfile.write(body)
 
-    def send_json(self, value, status=200):
-        body = json.dumps(value).encode("utf-8")
-        self.respond("application/json", len(body), status)
+    def send_body(self, content_type, body, status=200, *, headers=(), compress_page=False):
+        # A patch or repository inventory can be much larger than the feed.
+        # Preserve its context headers and always deliver the complete read.
+        if (self.command == "GET" or compress_page) and status == 200:
+            compress, headers = self.negotiated_encoding(body, headers)
+            if compress:
+                encoded = gzip.compress(body, compresslevel=3, mtime=0)
+                if len(encoded) < len(body):
+                    body = encoded
+                    headers = (*headers, ("Content-Encoding", "gzip"))
+        self.respond(content_type, len(body), status, headers=headers)
         self.wfile.write(body)
+
+    def send_json(self, value, status=200):
+        self.send_body("application/json", json.dumps(value).encode("utf-8"), status)
 
     def respond(self, content_type, length, status=200, *, headers=(), report_page=None):
         self.send_response(status)

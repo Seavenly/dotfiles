@@ -6,7 +6,11 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     time::Duration,
 };
 
@@ -280,10 +284,13 @@ pub struct Story {
 pub type EngineeringResult = std::result::Result<EngineeringPage, String>;
 
 enum Action {
-    Engineering(serde_json::Value, tokio::sync::oneshot::Sender<EngineeringResult>),
-    Read(u64, Option<String>),
+    Engineering(
+        serde_json::Value,
+        tokio::sync::oneshot::Sender<EngineeringResult>,
+    ),
+    Read(u64, Option<String>, usize),
     Change(u64, Choice),
-    Source(u64, String, String, SourceKind),
+    Source(u64, String, String, SourceKind, usize),
     OpenEditor(u64, EditorRequest),
     Generate(u64, String),
     Hide,
@@ -317,6 +324,7 @@ pub struct EditorUpdate {
 
 pub struct Worker {
     sender: mpsc::SyncSender<Action>,
+    visit: Arc<AtomicUsize>,
     updates: mpsc::Receiver<Update>,
     sources: mpsc::Receiver<SourceUpdate>,
     editors: mpsc::Receiver<EditorUpdate>,
@@ -330,6 +338,8 @@ impl Worker {
         interval: Duration,
     ) -> Result<Self> {
         let (sender, actions) = mpsc::sync_channel(8);
+        let visit = Arc::new(AtomicUsize::new(0));
+        let current_visit = visit.clone();
         let (deliver, updates) = mpsc::channel();
         let (deliver_source, sources) = mpsc::channel();
         let (deliver_editor, editors) = mpsc::channel();
@@ -359,31 +369,37 @@ impl Worker {
             .name("today-connection".into())
             .spawn(move || {
                 let mut validator = crate::hq::SnapshotValidator::default();
-                let mut watching = false;
+                let mut retry = crate::polling::WorkspaceRetry::default();
+                let mut watching = None;
                 let mut day = None;
                 let mut request = 0;
                 let mut previous = None;
                 loop {
-                    let action = if watching {
-                        let delay = crate::polling::current().workspace(interval);
+                    let action = if watching == Some(current_visit.load(Ordering::Relaxed)) {
+                        let delay = retry.delay(crate::polling::current().workspace(interval));
                         crate::hq::passive_read(&actions, delay, None)
                     } else {
                         actions
                             .recv()
                             .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
                     };
-                    if action.is_ok() {
-                        validator.reset();
-                    }
                     let mut decision = None;
                     let result = match action {
-                        Ok(Action::Read(id, date)) => {
+                        Ok(Action::Read(id, date, visit)) => {
+                            if visit != current_visit.load(Ordering::Relaxed) {
+                                continue;
+                            }
+                            // Explicit reads and writes need a full response. Side requests
+                            // such as Engineering Brief do not change the Today baseline.
+                            validator.reset();
+                            retry = Default::default();
                             request = id;
                             day = date;
-                            watching = true;
+                            watching = Some(visit);
                             client.today(day.as_deref(), None, &mut validator)
                         }
                         Ok(Action::Change(id, change)) => {
+                            validator.reset();
                             request = id;
                             day = change.date.clone();
                             decision = Some(DecisionResult {
@@ -392,7 +408,10 @@ impl Worker {
                             });
                             client.today(day.as_deref(), Some(change), &mut validator)
                         }
-                        Ok(Action::Source(request, item, scope, kind)) => {
+                        Ok(Action::Source(request, item, scope, kind, visit)) => {
+                            if visit != current_visit.load(Ordering::Relaxed) {
+                                continue;
+                            }
                             let result = client
                                 .today_source(&item, &scope, kind)
                                 .map_err(|error| error.to_string());
@@ -432,21 +451,33 @@ impl Worker {
                             continue;
                         }
                         Ok(Action::Engineering(data, reply)) => {
-                            let result = client.engineering(data).map_err(|error| error.to_string());
+                            // Leaving the reader drops the receiver. Only abandon
+                            // reads. Saves, votes and generation must still run.
+                            if reply.is_closed()
+                                && data.get("action").and_then(|a| a.as_str()) == Some("read")
+                            {
+                                continue;
+                            }
+                            let result =
+                                client.engineering(data).map_err(|error| error.to_string());
                             let _ = reply.send(result);
                             wake();
                             continue;
                         }
                         Ok(Action::Hide) => {
-                            watching = false;
+                            watching = None;
                             previous = None;
                             continue;
                         }
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
+                            if watching != Some(current_visit.load(Ordering::Relaxed)) {
+                                continue;
+                            }
                             client.today(day.as_deref(), None, &mut validator)
                         }
                     };
+                    retry.record(result.is_ok());
                     let Some(result) = result.transpose() else {
                         continue;
                     };
@@ -472,6 +503,7 @@ impl Worker {
             })?;
         Ok(Self {
             sender,
+            visit,
             updates,
             sources,
             editors,
@@ -481,7 +513,11 @@ impl Worker {
 
     pub fn read(&self, request: u64, day: Option<String>) -> Result<()> {
         self.sender
-            .try_send(Action::Read(request, day))
+            .try_send(Action::Read(
+                request,
+                day,
+                self.visit.load(Ordering::Relaxed),
+            ))
             .context("Today is busy. Try again shortly.")
     }
 
@@ -491,14 +527,21 @@ impl Worker {
             .context("Today is busy. Try again shortly.")
     }
 
-    pub fn engineering(&self, data: serde_json::Value) -> Result<tokio::sync::oneshot::Receiver<EngineeringResult>> {
+    pub fn engineering(
+        &self,
+        data: serde_json::Value,
+    ) -> Result<tokio::sync::oneshot::Receiver<EngineeringResult>> {
         let (send, receive) = tokio::sync::oneshot::channel();
-        self.sender.try_send(Action::Engineering(data, send))
+        self.sender
+            .try_send(Action::Engineering(data, send))
             .context("Today is busy. Try again shortly.")?;
         Ok(receive)
     }
 
     pub fn hide(&self) {
+        // Invalidate reads even when the bounded queue cannot accept a wakeup.
+        // Writes already accepted by the worker must still run in order.
+        self.visit.fetch_add(1, Ordering::Relaxed);
         let _ = self.sender.try_send(Action::Hide);
     }
 
@@ -514,7 +557,13 @@ impl Worker {
         kind: SourceKind,
     ) -> Result<()> {
         self.sender
-            .try_send(Action::Source(request, item, scope, kind))
+            .try_send(Action::Source(
+                request,
+                item,
+                scope,
+                kind,
+                self.visit.load(Ordering::Relaxed),
+            ))
             .context("Today is busy. Try again shortly.")
     }
 
@@ -623,12 +672,20 @@ impl Client {
     }
 
     fn engineering(&self, data: serde_json::Value) -> Result<EngineeringPage> {
-        let response = self.agent.post(format!("{}/v1/today/engineering", self.origin))
-            .config().http_status_as_error(false)
+        let response = self
+            .agent
+            .post(format!("{}/v1/today/engineering", self.origin))
+            .config()
+            .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(12)))
-            .build().header("Authorization", &self.authorization)
-            .send_json(data).context("Could not reach HQ for Engineering Brief")?;
-        ensure!(response.status().as_u16() != 404, "Update Collie HQ to enable Engineering Brief.");
+            .build()
+            .header("Authorization", &self.authorization)
+            .send_json(data)
+            .context("Could not reach HQ for Engineering Brief")?;
+        ensure!(
+            response.status().as_u16() != 404,
+            "Update Collie HQ to enable Engineering Brief."
+        );
         decode(response, 128 * 1024)
     }
 

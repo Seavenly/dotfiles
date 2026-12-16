@@ -222,11 +222,8 @@ fn prove_outside_dependency(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.update(|s, tx| {
             s.epic
                 .schedule_refresh(std::time::Duration::from_secs(30), tx);
-            s.epic
-                .models
-                .get_mut("EPIC-1")
-                .expect("Loaded epic")
-                .tracker_origin = Some(origin.to_owned());
+            let model = s.epic.models.get_mut("EPIC-1").expect("Loaded epic");
+            std::sync::Arc::make_mut(model).tracker_origin = Some(origin.to_owned());
         });
         step(rt);
     };

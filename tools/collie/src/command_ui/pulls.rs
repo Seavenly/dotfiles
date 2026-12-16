@@ -16,7 +16,7 @@ use crate::{
     review_ui::PullStatus,
     theme,
     ui::{
-        chrome_button, color, font, label, primary_button, selected_terminal, terminal_for,
+        chrome_button, color, font, label, primary_button, selected_terminal, controls::target_size, terminal_for,
         with_availability,
     },
 };
@@ -283,8 +283,15 @@ fn request(s: &mut State, key: &str, refresh: bool) -> bool {
     true
 }
 
+impl State {
+    pub(crate) fn inspecting_pulls(&self) -> bool {
+        super::pane_sizes::Pane::Inspector.visible(self)
+            && self.command.inspector.panel == Panel::Pulls
+    }
+}
+
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    if !s.command.inspecting_pulls()
+    if !s.inspecting_pulls()
         || s.review.open
         || s.today.open
         || s.epic.open
@@ -470,7 +477,7 @@ fn open(s: &mut State, key: &str, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn open_thread_patch(s: &mut State, key: &str, id: &str, tx: &mut Tx) {
-    if s.review.open || !s.command.inspecting_pulls() {
+    if s.review.open || !s.inspecting_pulls() {
         return;
     }
     let Some(scope) = Scope::current(s) else {
@@ -734,6 +741,7 @@ fn details(
     owners: &[Owner<'_>],
     pull: Option<&Pull>,
     agent: Option<&Agent>,
+    touch: bool,
 ) -> El {
     let open_key = key.to_owned();
     let github_key = key.to_owned();
@@ -746,7 +754,7 @@ fn details(
             primary_button("inspector-pr-open", "Review", move |s, tx| {
                 open(s, &open_key, tx);
             })
-            .h(25.0),
+            .h(target_size(touch, 25.0)),
         )
         .child(
             chrome_button("inspector-pr-github", "GitHub", false, move |s, tx| {
@@ -754,7 +762,7 @@ fn details(
             })
             .press_on_return()
             .help("Open this pull request in the browser")
-            .h(25.0),
+            .h(target_size(touch, 25.0)),
         );
     if pull.is_some_and(|pull| {
         pull.lane == Lane::Mine && pull.unanswered.is_some_and(|count| count > 0)
@@ -765,7 +773,7 @@ fn details(
                 seen(s, &key);
             })
             .press_on_return()
-            .h(25.0),
+            .h(target_size(touch, 25.0)),
         );
     }
     let state = &s.command.inspector.pulls;
@@ -798,7 +806,7 @@ fn details(
             )
             .press_on_return()
             .label(format!("Unlink {key} from {}", agent.title))
-            .h(25.0),
+            .h(target_size(touch, 25.0)),
             s.hq_worker.is_some(),
         ));
     }
@@ -842,6 +850,7 @@ fn details(
                 pull,
                 key,
                 expanded_thread,
+                touch,
             ));
         }
         if let Some(error) = &saved.error {
@@ -859,7 +868,7 @@ fn details(
                             request(s, &key, true);
                         })
                         .press_on_return()
-                        .h(25.0),
+                        .h(target_size(touch, 25.0)),
                     ),
                 );
         }
@@ -873,7 +882,7 @@ fn details(
     detail
 }
 
-pub(super) fn view(s: &State) -> El {
+pub(super) fn view(s: &State, touch: bool) -> El {
     let mut rail = col()
         .w_full()
         .min_w(0.0)
@@ -907,7 +916,9 @@ pub(super) fn view(s: &State) -> El {
                 state.message = None;
                 tx.scroll_to_y(SCROLL, 0.0);
             })
-            .press_on_return(),
+            .press_on_return()
+            .h(target_size(touch, 28.0))
+            .min_w(target_size(touch, 0.0)),
         );
     }
     let heading = if refs.is_empty() {
@@ -927,7 +938,7 @@ pub(super) fn view(s: &State) -> El {
     if !view.space_wide
         && let Some(agent) = agent
     {
-        rail = rail.child(link_editor::view(s, agent, None, refs.is_empty()));
+        rail = rail.child(link_editor::view(s, agent, refs.is_empty(), touch));
     }
     if refs.is_empty() {
         if link_editor::editing(s) {
@@ -955,7 +966,7 @@ pub(super) fn view(s: &State) -> El {
             .radius(5.0)
             .border(1.0, color(theme::BORDER))
             .child(row_view(key, pull, cached, expanded, owners))
-            .children(expanded.then(|| details(s, key, owners, pull, agent)));
+            .children(expanded.then(|| details(s, key, owners, pull, agent, touch)));
         rail = rail.child(card);
     }
     if s.review.github_feed_delayed() {

@@ -45,6 +45,19 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
         step(&mut rt);
     }
     desktop(&mut rt, dir)?;
+    rt.set_viewport((390., 780.), 1.);
+    rt.update(|s, _| s.ssh_error = Some("HQ unavailable. Check the server connection.".into()));
+    step(&mut rt);
+    tap(&mut rt, "mobile-details")?;
+    tap(&mut rt, "connection-details")?;
+    screenshot(&mut rt, &dir.join("server-warning.png"))?;
+    visible_controls(&rt, &["server-warning/"])?;
+    ensure!(super::fields(&rt.state, "").iter().any(|(_, value)| value.contains("HQ unavailable")));
+    ensure!(rt.find("server-warning/mac").is_none());
+    tap(&mut rt, "server-settings/")?;
+    visible_controls(&rt, &["server-retry"])?;
+    tap(&mut rt, "connection-close")?;
+    rt.update(|s, _| s.ssh_error = None);
     offline(&mut rt, dir)?;
     mobile(&mut rt, dir)
 }
@@ -162,6 +175,9 @@ fn offline(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     for width in [1240., 390.] {
         rt.set_viewport((width, 780.), 1.);
         step(rt);
+        visible_controls(rt, &["terminal-retry", "terminal-connection-details"])?;
+        tap(rt, "terminal-retry")?;
+        ensure!(!rt.state.connection_details.open);
         screenshot(rt, &dir.join(format!("servers-offline-{width}.png")))?;
         if width < 750. {
             tap(rt, "mobile-sessions")?;
@@ -186,6 +202,7 @@ fn offline(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         s.snapshot.selected = None;
     });
     step(rt);
+    ensure!(rt.find("terminal-retry").is_none());
     screenshot(rt, &dir.join("servers-disabled.png"))?;
     ensure!(
         rt.elements()
@@ -223,6 +240,23 @@ fn mobile(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .to_string()
             .contains("Usage on MacBook, selected")
     );
+    ensure!(rt.accessibility_json().to_string().contains("Server settings, MacBook"));
+    tap(rt, "usage-connection")?;
+    visible_controls(rt, &["server-toggle", "server-diagnostics"])?;
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|node| node.text.as_deref() == Some("MacBook"))
+    );
+    ensure!(rt.find("usage-close").is_none() && rt.find("server-add").is_none());
+    android_back(rt);
+    visible_controls(rt, &["usage-close", "usage-connection"])?;
+    ensure!(
+        rt.accessibility_json()
+            .to_string()
+            .contains("Usage on MacBook, selected")
+    );
+    println!("PASS Agent usage opens the selected Rex host and restores that selection on Back");
     tap(rt, "usage-close")?;
     tap(rt, "connection-details")?;
     rt.update(|s, _| super::preview_device_actions(s));
@@ -273,6 +307,47 @@ fn mobile(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     visible_controls(rt, &["connection-check-updates"])?;
     ensure!(rt.find("connection-edit-server").is_none());
     screenshot(rt, &dir.join("about.png"))?;
+    tap(rt, "connection-check-updates")?;
+    visible_controls(rt, &["server-error", "connection-check-updates"])?;
+    screenshot(rt, &dir.join("about-offline.png"))?;
+    visible_controls(rt, &["server-settings/"])?;
+    ensure!(
+        rt.find("server-settings/mac").is_none(),
+        "Only the update source belongs in About"
+    );
+    let revision = rt.state.terminal_interaction_revision;
+    rt.set_keyboard_inset(650.);
+    step(rt);
+    ensure!(
+        visible_controls(rt, &["server-settings/"]).is_err(),
+        "Short pane must exercise scrolling"
+    );
+    rt.key(rune::Key::End.into());
+    step(rt);
+    visible_controls(rt, &["server-settings/"])?;
+    rt.key(rune::Key::Home.into());
+    step(rt);
+    visible_controls(rt, &["server-error"])?;
+    ensure!(rt.state.terminal_interaction_revision == revision);
+    rt.set_keyboard_inset(0.);
+    step(rt);
+    tap(rt, "server-settings/")?;
+    visible_controls(rt, &["connection-edit-server", "server-back"])?;
+    tap(rt, "server-diagnostics")?;
+    android_back(rt);
+    visible_controls(rt, &["connection-edit-server"])?;
+    android_back(rt);
+    visible_controls(rt, &["connection-check-updates", "server-settings/"])?;
+    ensure!(
+        crate::proof::focused(rt, "server-settings/"),
+        "Back lost the update server"
+    );
+    println!("PASS update error leads to its server and returns to About with focus");
+    rt.update(|s, _| s.connection_details.device.as_mut().unwrap().update = |_| Ok(()));
+    step(rt);
+    tap(rt, "connection-check-updates")?;
+    ensure!(rt.find("server-error").is_none());
+    visible_controls(rt, &["connection-check-updates"])?;
     android_back(rt);
     tap(rt, "settings-servers")?;
     visible_controls(rt, &["server-add"])?;

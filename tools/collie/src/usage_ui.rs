@@ -3,7 +3,7 @@ use std::{
     time::Duration,
 };
 
-use collie::hq::usage::{Account, Provider, Snapshot, Window};
+use collie::hq::usage::{Account, Provider, Snapshot, Source, Window};
 use rune::{El, ScrollSpec, Tx, col, el, row, text};
 
 use crate::{
@@ -17,7 +17,7 @@ const CLOSE: &str = "usage-close";
 #[derive(Default)]
 pub(super) struct Dialog {
     return_focus: Option<String>,
-    connection_epoch: u64,
+    source: Option<Source>,
     server: String,
     pending: Option<Receiver<Result<Snapshot, String>>>,
     snapshot: Snapshot,
@@ -60,7 +60,7 @@ fn select_server(s: &mut State, id: &str, tx: &mut Tx) {
         return;
     }
     tx.scroll_to_instant("usage-content", 0., 0.);
-    refresh(s, tx);
+    load_usage(s, tx, false);
 }
 
 pub(super) fn open(s: &mut State, tx: &mut Tx) {
@@ -68,16 +68,22 @@ pub(super) fn open(s: &mut State, tx: &mut Tx) {
         return;
     }
     let server = initial_server(s);
+    let origin = tx.focused().map(str::to_owned);
+    open_for(s, tx, server, origin);
+}
+
+// A detour through server settings can change the connection. Re-read
+// account data for the same host, never reuse the previous worker's reply.
+pub(super) fn open_for(s: &mut State, tx: &mut Tx, server: String, return_focus: Option<String>) {
     if servers::multiple(s) {
-        tx.scroll_into_view_in("usage-servers", &format!("usage-server/{server}"));
+        tx.scroll_into_view_in("usage-servers", format!("usage-server/{server}"));
     }
     s.usage = Some(Dialog {
         server,
-        return_focus: tx.focused().map(str::to_owned),
-        connection_epoch: s.snapshot.connection_epoch,
+        return_focus,
         ..Default::default()
     });
-    refresh(s, tx);
+    load_usage(s, tx, false);
     tx.focus_when_shown(CLOSE, tx.by_keys());
 }
 
@@ -90,8 +96,8 @@ pub(super) fn close(s: &mut State, tx: &mut Tx) {
     }
 }
 
-fn refresh(s: &mut State, tx: &mut Tx) {
-    let online = s
+fn load_usage(s: &mut State, tx: &mut Tx, refresh: bool) {
+    let enabled = s
         .usage
         .as_ref()
         .is_some_and(|dialog| servers::is_enabled(s, &dialog.server));
@@ -100,23 +106,28 @@ fn refresh(s: &mut State, tx: &mut Tx) {
         return;
     }
     dialog.snapshot.message = None;
-    if !online {
-        dialog.snapshot.message = Some("Server disconnected. Connect to see usage.".into());
+    if !enabled {
+        tx.scroll_to_instant("usage-content", 0., 0.);
+        dialog.snapshot.message = Some("Connect this server to see its account limits.".into());
         return;
     }
     match s
         .hq_worker
         .as_ref()
-        .map(|worker| worker.read_usage_for(&dialog.server))
+        .map(|worker| worker.request_usage(&dialog.server, refresh))
     {
         Some(Ok(pending)) => {
+            dialog.source = s.hq_worker.as_ref().and_then(|hq| hq.usage_source(&dialog.server));
             dialog.pending = Some(pending);
             tx.wake_after(POLL);
         }
-        Some(Err(error)) => dialog.snapshot.message = Some(error.to_string()),
+        Some(Err(error)) => {
+            tx.scroll_to_instant("usage-content", 0., 0.);
+            dialog.snapshot.message = Some(error.to_string());
+        }
         None => {
             dialog.snapshot.message =
-                Some("Connect to a Rex host with Collie HQ to see usage.".into())
+                Some("Usage requires a connection to Collie HQ on this server.".into())
         }
     }
 }
@@ -139,6 +150,7 @@ impl Dialog {
             return false;
         }
         self.server = id.into();
+        self.source = None;
         self.pending = None;
         self.snapshot = Snapshot::default();
         self.next_tick = None;
@@ -166,7 +178,9 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(dialog) = &mut s.usage else {
         return false;
     };
-    if dialog.connection_epoch != s.snapshot.connection_epoch {
+    if let Some(source) = &dialog.source
+        && s.hq_worker.as_ref().is_none_or(|hq| !source.current(hq, &dialog.server))
+    {
         close(s, tx);
         return true;
     }
@@ -195,6 +209,10 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             dialog.schedule_tick(now, tx);
         }
         Err(error) => dialog.snapshot.message = Some(error),
+    }
+    if dialog.snapshot.message.is_some() {
+        // A refresh can retain stale meters and the previous scroll offset.
+        tx.scroll_to_instant("usage-content", 0., 0.);
     }
     true
 }
@@ -236,6 +254,18 @@ fn reset_time(at: u64) -> Option<String> {
     ))
 }
 
+fn usage_summary(used: f32) -> String {
+    // Round once so both halves agree. Reserve "0%" and "100%" for
+    // actual endpoints even when a provider sends sub-tenth precision.
+    let tenths = (used * 10.0).round() as u16;
+    match tenths {
+        0 if used > 0.0 => "<0.1% used · >99.9% left".into(),
+        1000 if used < 100.0 => ">99.9% used · <0.1% left".into(),
+        n if n % 10 == 0 => format!("{}% used · {}% left", n / 10, 100 - n / 10),
+        n => format!("{}% used · {}% left", n as f32 / 10.0, (1000 - n) as f32 / 10.0),
+    }
+}
+
 fn meter(window: &Window, now: u64) -> El {
     let used = window.used.clamp(0.0, 100.0);
     let ink = if used >= 95.0 {
@@ -256,8 +286,7 @@ fn meter(window: &Window, now: u64) -> El {
         }
         _ => "Reset time unavailable".to_owned(),
     };
-    let shown = used.round() as u8;
-    let usage = format!("{shown}% used · {}% left", 100 - shown);
+    let usage = usage_summary(used);
     let pace = pace(window, now);
     let track = row()
         .pin(Some(0.0), Some(3.0), Some(0.0), None)
@@ -293,7 +322,7 @@ fn meter(window: &Window, now: u64) -> El {
                         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                         .child(el().w(0.0).grow(point))
                         .child(
-                            el().key("usage-pace-marker")
+                            el()
                                 .w(2.0)
                                 .h_full()
                                 .radius(1.0)
@@ -406,7 +435,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
             stick_bottom: false,
         });
     if let Some(message) = &dialog.snapshot.message {
-        content = content.child(label(message).role("status").wrap().padding(6.0));
+        content = content.child(label(message).key("usage-message").role("status").wrap().padding(6.0));
     }
     if dialog
         .snapshot
@@ -416,7 +445,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         .any(|window| pace(window, now).is_some())
     {
         content = content.child(
-            label("The tick shows how much time has elapsed.")
+            label("The tick shows how much time has elapsed.").key("usage-pace")
                 .wrap()
                 .px(4.0),
         );
@@ -456,17 +485,23 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
             }
         }
     }
-    if s.hq_worker
-        .as_ref()
-        .is_none_or(|worker| !worker.has_server(&dialog.server))
-    {
+    let can_refresh = servers::is_enabled(s, &dialog.server)
+        && s.hq_worker
+            .as_ref()
+            .is_some_and(|worker| worker.has_server(&dialog.server));
+    if !can_refresh {
         content = content.child(
-            chrome_button("usage-connection", "Servers", false, |s, tx| {
-                close(s, tx);
-                crate::connection_ui::open(s, tx);
-            })
-            .h(action_height)
-            .w_full()
+            crate::ui::controls::settings_link(
+                "usage-connection",
+                "Server settings",
+                servers::name(s, &dialog.server).unwrap_or_default(),
+                action_height,
+                |s, tx| {
+                    if let Some(dialog) = s.usage.take() {
+                        crate::connection_ui::from_usage(s, &dialog.server, dialog.return_focus, tx);
+                    }
+                },
+            )
             .press_on_return(),
         );
     }
@@ -475,6 +510,9 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     let height = (height - 12.).max(action_height);
     let panel = crate::ui::controls::dialog("usage-dialog", "Agent usage", theme::CHROME)
         .modal_tx(true, close)
+        .on_key(|_: &mut State, event, tx| {
+            crate::ui::controls::scroll_key("usage-content", event, tx)
+        })
         .w_full()
         .max_w(width.min(480.0))
         .max_h(height);
@@ -503,7 +541,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                                 .min_w(0.0)
                                 .truncate(),
                         )
-                        .children(s.hq_worker.as_ref().map(|_| {
+                        .children(can_refresh.then(|| {
                             chrome_button(
                                 "usage-refresh",
                                 if pending && !loading {
@@ -512,7 +550,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                                     "Refresh"
                                 },
                                 false,
-                                refresh,
+                                |s, tx| load_usage(s, tx, true),
                             )
                             .h(action_height)
                             .min_w(80.)
@@ -584,5 +622,18 @@ mod tests {
             assert_eq!(countdown(seconds), expected);
         }
         assert!(reset_time(u64::MAX).is_none());
+    }
+}
+
+#[test]
+fn usage_reserves_exhaustion_for_the_true_limit() {
+    for (used, expected) in [
+        (0.0, "0% used · 100% left"),
+        (0.001, "<0.1% used · >99.9% left"),
+        (42.75, "42.8% used · 57.2% left"),
+        (99.99, ">99.9% used · <0.1% left"),
+        (100.0, "100% used · 0% left"),
+    ] {
+        assert_eq!(usage_summary(used), expected);
     }
 }

@@ -152,8 +152,9 @@ pub(super) struct Inspector {
     expanded_closed_requests: Option<String>,
     links: links::Links,
     pages: pages::Pages,
-    terminal_details: Option<Target>,
+    terminal_details: Option<(Target, bool)>,
     activity_hint: attention::HintFocus,
+    pulls_keyboard: bool,
 }
 
 impl Inspector {
@@ -386,16 +387,19 @@ fn footer(s: &State, tab: &Tab<'_>, online: bool, touch: bool) -> El {
     {
         links.push(self::links::footer_link(s, agent));
     }
-    let details_open =
-        tab.provider.is_none() || s.command.inspector.terminal_details.as_ref() == Some(&target);
+    // With only Rex connected this may be the entire Details drawer.
+    // Keep explicit choices scoped to the terminal that was toggled.
+    let details_open = tab.provider.is_none() || s.command.inspector.terminal_details
+        .as_ref()
+        .filter(|(owner, _)| owner == &target)
+        .map_or_else(|| !s.hq_expected() && links.is_empty(), |(_, open)| *open);
     if tab.provider.is_some() {
         let owner = target.clone();
         links.push(
             footer_toggle(DETAILS_LINK, "Terminal info", details_open, move |s, tx| {
                 if s.snapshot.selected.as_ref() == Some(&owner) {
-                    let open = s.command.inspector.terminal_details.as_ref() == Some(&owner);
-                    s.command.inspector.terminal_details = (!open).then(|| owner.clone());
-                    if !open {
+                    s.command.inspector.terminal_details = Some((owner.clone(), !details_open));
+                    if !details_open {
                         tx.scroll_into_view_in(attention::OUTER_SCROLL, DETAILS_BODY);
                     }
                 }
@@ -517,7 +521,8 @@ fn program_reports(block: &Block) -> Option<El> {
             .child(
                 text(if app.is_empty() { "Program" } else { app })
                     .font(font(13.0, 600.0))
-                    .color(color(theme::TEXT)),
+                    .color(color(theme::TEXT))
+                    .wrap_anywhere(),
             )
             .child(
                 text(if status.kind.is_empty() {
@@ -526,20 +531,23 @@ fn program_reports(block: &Block) -> Option<El> {
                     format!("{} · {}", status.state, status.kind)
                 })
                 .font(font(11.0, 500.0))
-                .color(status_color(&status.state)),
+                .color(status_color(&status.state))
+                .wrap_anywhere(),
             );
         if !status.title.is_empty() {
             report = report.child(
                 text(&status.title)
                     .font(font(12.0, 500.0))
-                    .color(color(theme::PROSE)),
+                    .color(color(theme::PROSE))
+                    .wrap_anywhere(),
             );
         }
         if !status.msg.is_empty() {
             report = report.child(
                 text(&status.msg)
                     .font(font(12.0, 400.0))
-                    .color(color(theme::MUTED)),
+                    .color(color(theme::MUTED))
+                    .wrap_anywhere(),
             );
         }
         if let Some(progress) = status.progress {
@@ -568,17 +576,20 @@ fn terminal_details(tab: &Tab<'_>, online: bool, touch: bool) -> El {
     const BODY: &str = DETAILS_BODY;
     let has_agent = tab.agent.is_some();
     let session = tab.space;
-    let mut space_row = row().w_full().gap(6.0).items_center().child(
+    // Use the pane's own line breaks so a hinge or larger text can
+    // move an action below its label without a separate device layout.
+    let mut space_row = row().w_full().flex_wrap().gap(6.0).items_center().child(
         col()
             .grow(1.0)
-            .min_w(0.0)
+            .w(0.0)
+            .min_w(80.0)
             .gap(5.0)
             .child(label("Space"))
             .child(
                 text(&session.label)
                     .font(font(12.0, 500.0))
                     .color(color(crate::theme::TEXT))
-                    .wrap(),
+                    .wrap_anywhere(),
             ),
     );
     if online {
@@ -644,32 +655,38 @@ fn terminal_details(tab: &Tab<'_>, online: bool, touch: bool) -> El {
 }
 
 fn working_directory(path: &str, touch: bool) -> El {
-    let heading = label("Working directory").grow(1.0).min_w(0.0).wrap();
+    let heading = label("Working directory").wrap();
     let mut details = col().w_full().gap(5.0);
     if path.is_empty() {
         return details.child(heading).child(label("Unavailable"));
     }
     let copied = path.to_owned();
     details = details.child(
-        row().w_full().gap(6.0).items_center().child(heading).child(
-            chrome_button(
-                "copy-working-directory",
-                "Copy path",
-                false,
-                move |_, tx| {
-                    tx.copy(copied.clone());
-                    tx.announce("Working directory copied", rune::LiveRegion::Polite);
-                },
-            )
-            .press_on_return()
-            .h(target_size(touch, 25.0))
-            .px(8.0),
-        ),
+        row()
+            .w_full()
+            .flex_wrap()
+            .gap(6.0)
+            .items_center()
+            .child(heading.grow(1.0).w(0.0).min_w(86.0))
+            .child(
+                chrome_button(
+                    "copy-working-directory",
+                    "Copy path",
+                    false,
+                    move |_, tx| {
+                        tx.copy(copied.clone());
+                        tx.announce("Working directory copied", rune::LiveRegion::Polite);
+                    },
+                )
+                .press_on_return()
+                .h(target_size(touch, 25.0))
+                .px(8.0),
+            ),
     );
     details.child(
         text(path)
             .font(font(11.0, 450.0).mono())
-            .wrap()
+            .wrap_anywhere()
             .color(color(crate::theme::MUTED)),
     )
 }
@@ -783,7 +800,7 @@ pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool, width: f32, h
         .flatten();
     let scoped = hq && s.command.preferences.attention_this_task && tab.is_some();
     let (key, content) = match active {
-        Panel::Pulls => (super::pulls::SCROLL, super::pulls::view(s)),
+        Panel::Pulls => (super::pulls::SCROLL, super::pulls::view(s, touch)),
         Panel::Git => (super::worktrees::SCROLL, super::worktrees::view(s, touch)),
         _ => (
             "inspector-activity-scroll",
@@ -798,7 +815,7 @@ pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool, width: f32, h
     let focused = s.heading_focus == Some(crate::journal::Panel::Inspector);
     let hints = if focused && active == Panel::Activity && hq {
         s.command.inspector.activity_hint.hints(s, escape)
-    } else if focused && active == Panel::Pulls {
+    } else if focused && active == Panel::Pulls && (!touch || s.command.inspector.pulls_keyboard) {
         crate::ui::key_hints(
             s,
             "inspector-pr-hints",
@@ -874,7 +891,13 @@ pub(crate) fn sync_hint_focus(s: &mut State, tx: &Tx) -> bool {
     } else {
         attention::HintFocus::Hidden
     };
-    std::mem::replace(&mut s.command.inspector.activity_hint, hint) != hint
+    let keyboard = active(s) == Panel::Pulls && tx.focus_visible()
+        && s.heading_focus == Some(crate::journal::Panel::Inspector);
+    let inspector = &mut s.command.inspector;
+    let changed = inspector.activity_hint != hint || inspector.pulls_keyboard != keyboard;
+    inspector.activity_hint = hint;
+    inspector.pulls_keyboard = keyboard;
+    changed
 }
 
 pub(super) fn active_tab(s: &State) -> &'static str {

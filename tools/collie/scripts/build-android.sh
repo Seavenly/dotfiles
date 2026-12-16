@@ -120,6 +120,8 @@ python3 .deps/rune/scripts/check_android_so.py --so "$SO" --clang "$CLANG" \
   --require-symbol JNI_OnLoad \
   --require-symbol Java_dev_collie_prototype_CollieActivity_setPrivateDirectory \
   --require-symbol Java_dev_collie_prototype_CollieActivity_setSystemBackDispatching \
+  --require-symbol Java_dev_collie_prototype_CollieActivity_setMetered \
+  --require-symbol Java_dev_collie_prototype_CollieActivity_networkAvailable \
   --require-symbol Java_dev_collie_prototype_CollieActivity_setActivityVisible \
   --require-symbol Java_dev_collie_prototype_CollieActivity_setReducedMotion \
   --require-symbol Java_dev_collie_prototype_CollieActivity_detachCollieHost \

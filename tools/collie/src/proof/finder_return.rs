@@ -55,6 +55,12 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(focused(rt, "finder-input"));
     visible_controls(rt, &["finder-result/block:demo"])?;
     ensure!(rt.find("finder-result/block:review").is_none());
+    rt.paste("Codex");
+    step(rt);
+    visible_controls(rt, &["finder-clear"])?;
+    tap(rt, "finder-clear")?;
+    ensure!(focused(rt, "finder-input") && rt.find("finder-clear").is_none());
+    ensure!(rt.find("finder-result/block:review").is_none(), "Clearing the query removed Working");
     tap(rt, "finder-all")?;
     ensure!(search_highlight(rt, "finder-input", "finder-results")? == first);
     // The same task field is the entry point for Commands on a phone.
@@ -66,6 +72,8 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     visible_controls(rt, &["palette-command/agent-usage"])?;
     ensure!(rt.find("usage-dialog").is_none() && focused(rt, "palette-query"));
     screenshot(rt, &dir.join("finder-usage.png"))?;
+    tap(rt, "palette-clear")?;
+    ensure!(focused(rt, "palette-query") && rt.find("palette-clear").is_none());
     tap(rt, "palette-tasks")?;
     ensure!(focused(rt, "finder-input"));
     ensure!(
@@ -74,13 +82,33 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     tap(rt, "finder-close")?;
     tap(rt, "show-finder")?;
+    rt.update(|s, _| crate::command_ui::traffic::fixture(s, 128_600_000, 120));
     rt.paste("data saver");
     step(rt);
     rt.key(Key::Enter.into());
     step(rt);
-    visible_controls(rt, &["palette-command/interface-settings"])?;
+    visible_controls(rt, &["palette-command/data-usage"])?;
     ensure!(rt.find("shortcuts-dialog").is_none());
     tap(rt, "palette-close")?;
+    tap(rt, "show-finder")?;
+    tap(rt, "finder-working")?;
+    // Fold or float the keyboard after choosing a scope. The filter strip
+    // no longer fits, but the active filter still limits the same query.
+    rt.paste("Codex");
+    rt.set_viewport((280.0, 760.0), 1.0);
+    step(rt);
+    screenshot(rt, &dir.join("finder-short-scope.png"))?;
+    visible_controls(rt, &["finder-input", "finder-clear-scope", "finder-close"])?;
+    ensure!(rt.find("finder-result/block:review").is_none());
+    tap(rt, "finder-clear-scope")?;
+    visible_controls(rt, &["finder-result/block:review", "finder-commands"])?;
+    ensure!(focused(rt, "finder-input"));
+    ensure!(
+        accessibility_node(&rt.accessibility_json(), "finder-input").unwrap()["value"] == "Codex"
+    );
+    tap(rt, "finder-close")?;
+    rt.set_viewport((360.0, 780.0), 1.0);
+    step(rt);
     tap(rt, "show-finder")?;
     rt.set_keyboard_inset(0.0);
     step(rt);
@@ -141,6 +169,15 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "archive-claude")?;
     visible_controls(rt, &["archive-search", "agent-resume/b"])?;
     ensure!(rt.find("agent-resume/a").is_none());
+    tap(rt, "archive-search")?;
+    rt.paste("no match");
+    step(rt);
+    visible_controls(rt, &["archive-search", "archive-clear"])?;
+    ensure!(rt.find("agent-resume/b").is_none());
+    tap(rt, "archive-clear")?;
+    ensure!(focused(rt, "archive-search") && rt.find("archive-clear").is_none());
+    visible_controls(rt, &["agent-resume/b"])?;
+    ensure!(rt.find("agent-resume/a").is_none(), "Clearing search removed the provider filter");
     tap(rt, "archive-toggle-filters")?;
     tap(rt, "archive-all")?;
     rt.set_keyboard_inset(580.0);

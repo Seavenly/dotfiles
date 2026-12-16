@@ -215,7 +215,7 @@ fn check_long_draft(rt: &mut Runtime<State>, dir: &Path, time: &mut f64) -> Resu
         .map(|n| format!("\n{n}. Last line stays easy to edit here"))
         .collect::<String>();
     let expected = format!("{DRAFT}{pasted}");
-    rt.ime(Ime::Commit(pasted.into()));
+    rt.ime(Ime::Commit(pasted));
     settle(rt);
     for (case, key) in [
         ("expand", "expand-terminal-draft"),

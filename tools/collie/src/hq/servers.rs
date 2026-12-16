@@ -158,6 +158,17 @@ impl Worker {
             .max()
     }
 
+    pub fn retry_attention(&self, server: &str) {
+        if let Ok(member) = self.member(server) {
+            if self.archive_error_for(server).is_some() {
+                // Preserve the manual request even if a foreground wake
+                // or the next archive heartbeat has already been queued.
+                member.retry_archive.store(true, Ordering::Relaxed);
+            }
+            let _ = member.refresh.try_send(());
+        }
+    }
+
     pub fn error_for(&self, server: &str) -> Option<String> {
         self.member(server)
             .ok()?

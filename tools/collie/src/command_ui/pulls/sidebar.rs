@@ -59,7 +59,6 @@ pub(in crate::command_ui) fn sidebar_rows(s: &State, target: &Target) -> Option<
         return None;
     }
     let selected = s
-        .command
         .inspecting_pulls()
         .then(|| {
             s.command

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the fast HQ fixtures with an isolated home and no server or provider."""
+"""Run the fast HQ fixtures with an isolated home and no external server or provider."""
 
 import os
 from pathlib import Path
@@ -12,11 +12,14 @@ import time
 FIXTURES = (
     "hq-schema",
     "hq-time",
+    "hq-attention",
     "notifications",
     "session-ref",
     "dismissals",
     "task-links",
     "turn-briefs",
+    "brief",
+    "engineering",
     "review-pagination",
     "titles",
     "journal-summary",
@@ -24,6 +27,9 @@ FIXTURES = (
 
 
 def check():
+    if not __debug__:
+        print("Run with Python assertions enabled", file=sys.stderr)
+        return 1
     scripts = Path(__file__).resolve().parent
     started = time.monotonic()
     failed = []

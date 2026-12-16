@@ -5,6 +5,7 @@ fn endpoint(port: u16) -> (Worker, mpsc::Receiver<(String, Action)>) {
     let (commands, rx) = mpsc::sync_channel(4);
     let client = Client::with_token(&format!("http://127.0.0.1:{port}"), &"f".repeat(64)).unwrap();
     let member = Member {
+        retry_archive: Default::default(),
         refresh: mpsc::sync_channel(1).0,
         client,
         commands,
@@ -249,9 +250,13 @@ fn review_keeps_hosted_requests_on_primary_and_context_with_patch_owner() {
     let initial = Worker::combine(vec![("lab".into(), b.clone())], "lab").unwrap();
     let workers = Worker::combine(vec![("".into(), a), ("lab".into(), b)], "lab").unwrap();
     assert!(workers.same_primary(&initial));
+    let source = initial.usage_source("lab").unwrap();
+    assert!(source.current(&workers, "lab"));
+    assert!(!source.current(&workers, ""));
     let (fresh, _) = endpoint(lab.local_addr().unwrap().port());
     let reconnected = Worker::combine(vec![("lab".into(), fresh)], "lab").unwrap();
     assert!(!workers.same_primary(&reconnected));
+    assert!(!source.current(&reconnected, "lab"));
     let (wake, ready) = mpsc::channel();
     let reader = initial
         .review(move || {

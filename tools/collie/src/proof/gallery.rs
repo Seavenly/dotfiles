@@ -47,6 +47,7 @@ fn sheet<const ZOOM: u8>(_: &State, cx: &mut Cx<State>) -> El {
                 "results",
                 "Find a task",
             ),
+            None,
             ui::chrome_button("commands", "Commands", false, noop),
             ui::chrome_button("close", "Close", false, noop),
             touch,

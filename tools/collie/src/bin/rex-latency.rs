@@ -179,6 +179,12 @@ async fn main() -> Result<()> {
         "key-to-worker-frame: p50={p50:.1}ms p95={p95:.1}ms samples={} delay-per-direction={delay}ms",
         samples.len()
     );
+    if delay > 0 {
+        println!(
+            "p95 above simulated round trip: {:.1}ms",
+            p95 - 2.0 * delay as f64
+        );
+    }
     ensure!(
         p95 <= limit as f64,
         "Typing refresh exceeds {limit}ms p95 budget"
@@ -190,7 +196,7 @@ async fn main() -> Result<()> {
 async fn measure_catalog(socket: &str, count: usize, delay: u64, limit: Option<f64>) -> Result<()> {
     // Warm the same backend before counting one steady-state read. Isolate
     // this socket from the interactive worker and its live terminal stream.
-    {
+    let (full_bytes, idle_bytes) = {
         let probe = proxy(socket.into(), 0)?;
         let mut reader = Backend::connect(&probe.path.to_string_lossy()).await?;
         reader.catalog().await?;
@@ -248,7 +254,8 @@ async fn measure_catalog(socket: &str, count: usize, delay: u64, limit: Option<f
         println!(
             "catalog-refresh: full={normal} idle={idle} alert-only={reduced} idle-alert={alert_check} bytes both directions before SSH"
         );
-    }
+        (normal, idle)
+    };
     let link = proxy(socket.into(), delay)?;
     let start = Instant::now();
     let worker = Worker::start(link.path.to_string_lossy().into_owned(), || {});
@@ -271,23 +278,55 @@ async fn measure_catalog(socket: &str, count: usize, delay: u64, limit: Option<f
     if let Some(limit) = limit {
         ensure!(millis <= limit, "Catalog took more than {limit}ms");
     }
+    if std::env::var_os("COLLIE_MEASURE_IDLE").is_some() {
+        // Measure the initial selection and attach events separately. They
+        // can invalidate the first snapshot before the next steady poll.
+        link.bytes.store(0, Ordering::Relaxed);
+        // The first refresh starts two seconds after initial load. On
+        // slower links the full refresh itself may take several seconds.
+        let settle = Duration::from_millis(3000 + millis.ceil() as u64);
+        tokio::time::sleep(settle).await;
+        let settling = link.bytes.swap(0, Ordering::Relaxed);
+        println!("worker-settling: {settling} bytes in {settle:?}");
+        tokio::time::sleep(Duration::from_millis(4050)).await;
+        let bytes = link.bytes.load(Ordering::Relaxed);
+        println!("worker-idle: {bytes} bytes in 4.05s, full catalog={full_bytes}");
+        // Request IDs vary in length between connections. Allow small
+        // framing differences while ruling out a missing second poll.
+        ensure!(
+            bytes >= idle_bytes * 19 / 10 && bytes < idle_bytes * 3 && bytes < full_bytes,
+            "Expected two lightweight desktop polls, observed {bytes} bytes"
+        );
+    }
     Ok(())
 }
 
 async fn measure(socket: &str, delay: u64, target: &Target) -> Result<Vec<f64>> {
     let initial_proxy = proxy(socket.into(), delay)?;
-    let worker = Worker::start(initial_proxy.path.to_string_lossy().into_owned(), || {});
+    let started = Instant::now();
+    let worker = Worker::start_for(
+        initial_proxy.path.to_string_lossy().into_owned(),
+        Some(target.clone()),
+        || {},
+    );
     wait(&worker, |s| matches!(s.connection, Connection::Online(_))).await?;
-    worker.send(Command::Select(target.clone(), 1))?;
-    wait(&worker, |s| {
+    let saved = wait(&worker, |s| {
         s.selected.as_ref() == Some(target) && s.frame.as_ref().is_some_and(|f| &f.target == target)
     })
     .await?;
+    println!(
+        "saved-terminal-ready: {:.1}ms delay-per-direction={delay}ms",
+        started.elapsed().as_secs_f64() * 1000.0
+    );
+    ensure!(
+        !saved.interactive,
+        "Reopening a saved terminal took ownership"
+    );
     worker.send(Command::TakeTerminalSize {
         target: target.clone(),
         cols: 96,
         rows: 30,
-        selection: 1,
+        selection: saved.selection_ack,
     })?;
     wait(&worker, |s| {
         s.interactive && s.selected.as_ref() == Some(target)
@@ -321,6 +360,7 @@ async fn measure(socket: &str, delay: u64, target: &Target) -> Result<Vec<f64>> 
         .connection_epoch;
     drop(initial_proxy);
     wait(&worker, |s| matches!(s.connection, Connection::Offline(_))).await?;
+    let reconnect = Instant::now();
     let _replacement_proxy = proxy(socket.into(), delay)?;
     let state = wait_until(&worker, true, |s| {
         s.connection_epoch != old_epoch
@@ -331,6 +371,10 @@ async fn measure(socket: &str, delay: u64, target: &Target) -> Result<Vec<f64>> 
                 .is_some_and(|frame| frame.contents().contains(&expected))
     })
     .await?;
+    println!(
+        "terminal-recovered: {:.1}ms delay-per-direction={delay}ms",
+        reconnect.elapsed().as_secs_f64() * 1000.0
+    );
     ensure!(!state.interactive, "Reconnect automatically took control");
     worker.send_for(old_epoch, Command::Close(target.clone()))?;
     let paste = |text| json!({"type":"paste","payload":{"text":text}}).into();

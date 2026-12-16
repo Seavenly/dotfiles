@@ -64,6 +64,8 @@ struct SelectionVisit {
 pub struct State {
     profile: Option<String>,
     snapshot: Snapshot,
+    // Display only. Input, selection and links must only see the live frame.
+    offline_screen: Option<collie::terminal_screen::TerminalFrame>,
     worker: Option<Worker>,
     revision: u64,
     selection_request: u64,
@@ -120,6 +122,7 @@ pub struct State {
     show_notifications: bool,
     show_dismissed: bool,
     notification_needs_you: bool,
+    blocked_alert_channel: Option<&'static str>,
     notification_search: Option<rune::TextEdit>,
     notification_return_focus: Option<String>,
     notification_activation: Option<(String, Instant)>,
@@ -154,6 +157,7 @@ pub struct State {
     drawer_drag: Option<(ui::Drawer, f32)>,
     compact_drafts: HashMap<Target, TextEdit>,
     compact_review_drafts: HashMap<Target, TextEdit>,
+    retry_send: Option<terminal::composer::retry::Retry>,
     compact_submissions: Vec<terminal::composer::Submission>,
     compact_terminal_keys: ui::TerminalKeys,
     sheet_key_edit: ui::sheet_keys::Editing,
@@ -394,13 +398,17 @@ impl State {
         self.notice != notice
     }
 
-    fn fit_on_focus(&mut self, tx: &mut Tx) -> bool {
-        let terminal_hidden = self.epic.open
-            || self.review.open
-            || (self.today.open && self.compact_layout && !self.compact_today_terminal);
+    fn command_terminal_hidden(&self) -> bool {
         #[cfg(collie_webview)]
-        let terminal_hidden = terminal_hidden || self.html.open();
-        if terminal_hidden {
+        if self.html.open() {
+            return true;
+        }
+        self.epic.open || self.review.open
+            || (self.today.open && self.compact_layout && !self.compact_today_terminal)
+    }
+
+    fn fit_on_focus(&mut self, tx: &mut Tx) -> bool {
+        if self.command_terminal_hidden() {
             // Returning to the same terminal is a new visit, even at the same size.
             self.foreground_fit = None;
             return false;
@@ -542,6 +550,9 @@ impl State {
         self.command
             .last_tab
             .insert(target.session.clone(), target.block.clone());
+        if self.snapshot.selected.as_ref() != Some(&target) {
+            self.offline_screen = None;
+        }
         self.snapshot.selected = Some(target);
         self.snapshot.interactive = false;
         self.snapshot.terminal_owned_elsewhere = false;
@@ -1635,6 +1646,7 @@ fn init() -> State {
         || bundle.as_ref().is_some_and(|bundle| bundle.demo);
     State {
         profile: None,
+        offline_screen: None,
         snapshot: if demo {
             ui::demo()
         } else {
@@ -1692,6 +1704,7 @@ fn init() -> State {
         show_notifications: false,
         show_dismissed: false,
         notification_needs_you: false,
+        blocked_alert_channel: None,
         notification_search: None,
         notification_return_focus: None,
         notification_activation: None,
@@ -1728,6 +1741,7 @@ fn init() -> State {
         drawer_drag: None,
         compact_drafts: HashMap::new(),
         compact_review_drafts: HashMap::new(),
+        retry_send: None,
         compact_submissions: Vec::new(),
         compact_terminal_keys: ui::TerminalKeys::Closed,
         sheet_key_edit: ui::sheet_keys::Editing::Off,
@@ -1839,7 +1853,7 @@ fn start_rex(s: &mut State, socket: String, wake: Waker) {
 fn setup_hq(s: &mut State, result: anyhow::Result<Option<hq::Worker>>, waker: Waker) {
     match result {
         Ok(worker) => servers::home_hq(s, worker, waker),
-        Err(error) => s.hq_error = Some(error.to_string()),
+        Err(error) => servers::home_hq_error(s, error.to_string()),
     }
 }
 
@@ -2079,6 +2093,7 @@ fn apply_rex_snapshot(s: &mut State, mut snapshot: Snapshot, tx: &mut Tx) -> boo
         && s.window_focused != Some(false)
         && tx.focus_within("workspace-terminal-pane")
         && command_ui::showing_shell_workspace(s);
+    terminal::remember_screen(&mut s.snapshot, &mut snapshot, &mut s.offline_screen);
     s.snapshot = snapshot;
     terminal::touch_scroll::update(s);
     if preserve_moved_focus {
@@ -2134,7 +2149,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
         s.revision = update.revision;
         let snapshot = update.snapshot;
         let hidden_output = update.only_terminal_output
-            && (s.review.open || s.epic.open)
+            && s.command_terminal_hidden()
             && s.selecting.is_none()
             && s.snapshot.connection_epoch == snapshot.connection_epoch
             && s.snapshot.selected == snapshot.selected
@@ -2436,6 +2451,10 @@ fn client_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     s.touch_scroll.stop_coasting();
     if event.key == rune::Key::Escape && s.popup_menu.is_some() {
         ui::resolve_popup_menu(s, None, tx);
+        return true;
+    }
+    if event.key == rune::Key::Escape && s.retry_send.is_some() {
+        terminal::composer::retry::keep(s, tx);
         return true;
     }
     if event.key == rune::Key::Escape && s.usage.is_some() {

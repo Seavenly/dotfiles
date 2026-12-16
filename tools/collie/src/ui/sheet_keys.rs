@@ -8,11 +8,13 @@ const ROW_HEIGHT: f32 = 44.0;
 const EDIT_HEIGHT: f32 = ROW_HEIGHT;
 const SCROLL: &str = "compact-keys-scroll";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Editing {
     Off,
-    Pick,
-    Selected(&'static str),
+    Active {
+        selected: Option<&'static str>,
+        before_reset: Option<Vec<String>>,
+    },
 }
 
 struct TerminalKey {
@@ -97,6 +99,7 @@ fn move_key(s: &mut State, id: &'static str, position: usize, tx: &mut Tx) {
     if let Some(index) = keys.iter().position(|key| *key == id) {
         keys.remove(index);
         keys.insert(position.min(keys.len()), id);
+        s.sheet_key_edit = Editing::Active { selected: Some(id), before_reset: None };
         let new_position = position.min(keys.len() - 1) + 1;
         tx.announce(format!("Moved to position {new_position} of {}", keys.len()), rune::LiveRegion::Polite);
         CommandView::save_sheet_key_order(s, keys.into_iter().map(str::to_owned).collect());
@@ -141,7 +144,7 @@ pub(super) fn bar(s: &State, review: bool, space: f32) -> (El, f32) {
     let height = space.min(ROW_HEIGHT);
     let order = order(s.command.sheet_key_order());
     let selected = match s.sheet_key_edit {
-        Editing::Selected(id) => order.iter().position(|key| *key == id).map(|index| (id, index)),
+        Editing::Active { selected: Some(id), .. } => order.iter().position(|key| *key == id).map(|index| (id, index)),
         _ => None,
     };
     let buttons = order.iter().filter_map(|id| KEYS.iter().find(|key| key.id == *id)).map(|key| {
@@ -151,8 +154,8 @@ pub(super) fn bar(s: &State, review: bool, space: f32) -> (El, f32) {
         let button = action(&key_name(id), key.label, move |s, tx| {
             if s.sheet_key_edit == Editing::Off {
                 crate::terminal::compact_key(s, review, event.clone(), tx);
-            } else {
-                s.sheet_key_edit = Editing::Selected(id);
+            } else if let Editing::Active { selected, .. } = &mut s.sheet_key_edit {
+                *selected = Some(id);
                 tx.scroll_into_view_in(SCROLL, key_name(id));
             }
         });
@@ -179,7 +182,7 @@ pub(super) fn bar(s: &State, review: bool, space: f32) -> (El, f32) {
         .items_center()
         .children(buttons)
         .children((!editing).then(|| action("reorder-sheet-keys", "Reorder keys", |s, tx| {
-            s.sheet_key_edit = Editing::Pick;
+            s.sheet_key_edit = Editing::Active { selected: None, before_reset: None };
             if tx.focused() != Some("compact-terminal-input") {
                 tx.focus_when_shown(key_name("escape"), tx.focus_visible());
             }
@@ -206,11 +209,28 @@ pub(super) fn bar(s: &State, review: bool, space: f32) -> (El, f32) {
             .child(move_button("sheet-key-later", "→", "Move selected key later",
                 |i| i + 1, selected.is_some_and(|(_, index)| index + 1 < order.len())).w(44.0));
     }
-    let tools = tools.child(action("sheet-key-reset", "Reset", |s, tx| {
-        CommandView::save_sheet_key_order(s, Vec::new());
-        s.sheet_key_edit = Editing::Pick;
+    let undo = matches!(s.sheet_key_edit, Editing::Active { before_reset: Some(_), .. });
+    let (caption, hint) = if undo {
+        ("Undo", "Undo terminal key reset")
+    } else {
+        ("Reset", "Reset terminal key order")
+    };
+    // Keep keyboard focus and the tap target stable as Reset becomes Undo.
+    let tools = tools.child(action("sheet-key-reset", caption, |s, tx| {
+        let Editing::Active { selected, before_reset } = &mut s.sheet_key_edit else {
+            return;
+        };
+        *selected = None;
+        let (keys, message) = if let Some(previous) = before_reset.take() {
+            (previous, "Custom key order restored")
+        } else {
+            *before_reset = Some(s.command.sheet_key_order().to_vec());
+            (Vec::new(), "Key order reset. Undo is available.")
+        };
+        CommandView::save_sheet_key_order(s, keys);
+        tx.announce(message, rune::LiveRegion::Polite);
         tx.scroll_to_x(SCROLL, 0.0);
-    }).label("Reset terminal key order").h(height));
+    }).label(hint).h(height).disabled(!undo && s.command.sheet_key_order().is_empty()));
     let done = chrome_button("sheet-key-done", "Done", false, finish)
         .label("Finish reordering terminal keys")
         .preserve_focus_on_press(true).press_on_return().h(height).min_w(44.0);

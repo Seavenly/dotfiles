@@ -18,9 +18,9 @@ completion and the new update feed have all been checked on the phone.
    `COLLIE_FIREBASE_CONFIG=/private/path/google-services.json scripts/build-android.sh --release`.
    Verify the application ID and signing certificate with aapt2 and apksigner.
 4. After installing the bridge, open **Collie Classic** and use **Check for
-   updates** again. Choose **Download and install** and confirm in Android.
-   If the bridge only offers **Download**, save the APK to Downloads and open
-   it in Files to install alongside Classic. Stop if Play Protect blocks the app. Open **Collie**. On first launch the bridge checks
+   updates** again. Follow the bridge’s prompts. If it offers
+   **Download**, open the saved APK in Downloads to install alongside Classic.
+   Stop if Play Protect blocks the app. Open **Collie**. On first launch the bridge checks
    the requesting UID, package and signature. The new app checks the provider
    and signer before importing. Only the SSH key, two server profile files
    and command preferences are eligible. The new app re-encrypts the protected
@@ -79,6 +79,9 @@ The server stores token and key material in a private push.sqlite3 file.
 Protect this file and backups like credentials. Google receives routing
 metadata, a random binding and encrypted data. Titles and event IDs are
 inside AES-256-GCM, authenticated against the per-server binding.
+With multiple servers, Collie adds the saved server name on the phone.
+It stays in encrypted device storage. Renaming a server keeps its existing
+binding, and the registration payload excludes the local label.
 Completion previews include a short excerpt of the reply, the matching
 prompt and a workspace name inside that encrypted payload. The server
 stores at most 60 current preview rows in the private HQ database and
@@ -102,8 +105,19 @@ login or SSH key goes to Firebase.
 - Registrations expire after 30 days. Resume renews after a day and picks up
   token changes. Reopen the app after a token reset. Disconnected profiles
   are ignored locally and inaccessible remote registrations age out.
+- If a terminal works but Phone alerts are missing, open **Servers** and
+  check the affected server's **Connection details** for HQ status.
+  Android attaches Rex once and subscribes to that same catalog for alerts.
+  An HQ retry must reuse the catalog. Exercise both paths with
+  `cargo test --lib --features android-client ssh_alerts_reuse_attached_rex`.
+- On the host, check `journalctl --user -u collie-hq --since "15 minutes ago"`.
+  An “FCM accepted completion” entry confirms handoff to Firebase. Delivery
+  to the device and display by Android still need a phone check. The log
+  omits tokens, binding IDs, titles, and message content.
 - Run `python3 scripts/test-hq-push.py`, `scripts/test-android-push.sh`,
   `python3 scripts/test-android-feed.py`, `scripts/test-android-update.sh`
   and `scripts/test-android-alert-delivery.sh`. Use the push Python environment
-  and the build JDK and Kotlin compiler. Offline tests cannot prove background
+  and the build JDK and Kotlin compiler. If your build shell uses a different
+  Python, set `COLLIE_HQ_PYTHON` to the interpreter with `cryptography`
+  for `scripts/test-android-push.sh`. Offline tests cannot prove background
   delivery by Google Play services or migration on a real Android device.

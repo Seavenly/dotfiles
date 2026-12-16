@@ -26,6 +26,7 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 import fixture_login
+from fixture_host import fixture_host
 from hq_review import read_command
 from hq_wait import Pull as WatchedPull, reference as wait_reference, result as wait_result
 from terminal_mouse_fixture import write_receiver
@@ -815,7 +816,7 @@ def run(root, binary, artifacts, stack):
     registry = shutil.which("tuicr-reviews")
     if not (rex and real_tuicr and registry):
         raise RuntimeError("Rex, tuicr and tuicr-reviews are required")
-    host = [sys.executable, str(Path(__file__).with_name("hq-host.py").resolve())]
+    host = [sys.executable, str(fixture_host(Path(__file__).resolve().parent, root))]
     socket = root / "rex.sock"
     config = root / "init.lua"
     config.touch()
@@ -830,7 +831,7 @@ def run(root, binary, artifacts, stack):
         shared = next(pull for pull in pulls if pull["number"] == 7)
         pulls.append(dict(shared, number=4, title="Follow-up owned by both tasks"))
         alpha.write_text(json.dumps(pulls))
-    if os.environ.get("COLLIE_TEST_REVIEW_AUTHORING_AGENTS"):
+    if os.environ.get("COLLIE_TEST_REVIEW_AUTHORING_AGENTS") or os.environ.get("COLLIE_TEST_PR_FEEDBACK"):
         alpha = root / "alpha.json"
         pulls = json.loads(alpha.read_text())
         next(row for row in pulls if row["number"] == 2).update(
@@ -961,7 +962,7 @@ hq_review.Review.saved_review = hold_local_review(hq_review.Review.saved_review)
 sys.argv.pop(0)
 runpy.run_path(sys.argv[0], run_name='__main__')
 """, host[1]]
-        env["PYTHONPATH"] = str(Path(host[1]).parent)
+        env["PYTHONPATH"] = str(Path(__file__).resolve().parent)
     service = None
     url = None
 

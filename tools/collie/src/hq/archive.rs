@@ -3,8 +3,13 @@ use crate::backend::Target;
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
-    collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, OnceLock, mpsc},
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::Instant,
 };
 use ureq::http::HeaderValue;
 
@@ -84,6 +89,17 @@ impl Archive {
     }
 
     pub fn filter(&self, query: &str, provider: Option<Provider>, hidden: bool) -> Vec<usize> {
+        self.filter_with_servers(query, provider, hidden, &BTreeMap::new())
+    }
+
+    /// Names are lowercased once per server by the caller.
+    pub fn filter_with_servers(
+        &self,
+        query: &str,
+        provider: Option<Provider>,
+        hidden: bool,
+        names: &BTreeMap<String, String>,
+    ) -> Vec<usize> {
         let candidates = if hidden {
             &self.hidden[..]
         } else {
@@ -98,7 +114,11 @@ impl Archive {
             .filter(|&index| {
                 provider.is_none_or(|provider| self.agents[index].provider == provider)
                     && text.is_none_or(|text| {
-                        words.iter().rev().all(|word| text[index].contains(*word))
+                        let server = names.get(crate::server_id::server_of(&self.agents[index].id));
+                        words.iter().rev().all(|word| {
+                            text[index].contains(*word)
+                                || server.is_some_and(|name| name.contains(*word))
+                        })
                     })
             })
             .collect()
@@ -215,6 +235,7 @@ type Updates = Arc<Mutex<Option<Update>>>;
 
 pub(super) fn start(
     client: Client,
+    retry: Arc<AtomicBool>,
     wake: impl Fn() + Send + 'static,
 ) -> Result<(mpsc::SyncSender<String>, Updates)> {
     let updates = Updates::default();
@@ -226,10 +247,23 @@ pub(super) fn start(
             let mut cache = PageCache::default();
             let mut loaded = None;
             let mut previous_error = None;
+            let mut misses = 0u8;
+            let mut retry_at = Instant::now();
             let mut pending = None;
             while let Some(version) = pending.take().or_else(|| wanted.recv().ok()) {
+                let manual = retry.swap(false, Ordering::Relaxed);
                 if loaded.as_ref() == Some(&version) {
                     continue;
+                }
+                // Heartbeats queued during a failed read should not immediately
+                // retry the same transfer. A changed revision never waits.
+                if let Some((failed, _)) = &previous_error {
+                    if failed != &version {
+                        previous_error = None;
+                        misses = 0;
+                    } else if !manual && Instant::now() < retry_at {
+                        continue;
+                    }
                 }
                 // Keep at most one follow-up request. Heartbeats for the current
                 // revision must not interrupt a slow transfer, but a new revision
@@ -251,11 +285,15 @@ pub(super) fn start(
                         archive.search_text();
                         loaded = Some(version.clone());
                         previous_error = None;
+                        misses = 0;
                         Ok(archive)
                     }
                     Ok(None) => continue,
                     Err(error) => {
                         let error = error.to_string();
+                        misses = misses.saturating_add(1);
+                        retry_at =
+                            Instant::now() + crate::polling::current().attention_retry(misses).0;
                         let failure = (version.clone(), error.clone());
                         if previous_error.as_ref() == Some(&failure) {
                             continue;
@@ -537,11 +575,47 @@ mod tests {
     }
 
     #[test]
+    fn failed_archive_ignores_duplicate_heartbeats_but_accepts_a_new_revision() {
+        use crate::hq::attention_tests::{receive, respond, server};
+        let (client, listener) = server();
+        let (wake, pulses) = mpsc::channel();
+        let (requests, updates) = start(client, Default::default(), move || {
+            let _ = wake.send(());
+        })
+        .unwrap();
+        let first = "GET /v1/archive?version=old&format=pages-v1";
+        requests.send("old".to_owned()).unwrap();
+        let pending = receive(&listener, first, None);
+        requests.send("old".to_owned()).unwrap();
+        respond(pending, "503 Service Unavailable", None, "{}");
+        pulses
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap();
+        assert!(updates.lock().unwrap().take().unwrap().result.is_err());
+        requests.send("new".to_owned()).unwrap();
+        let next = receive(
+            &listener,
+            "GET /v1/archive?version=new&format=pages-v1",
+            None,
+        );
+        respond(
+            next,
+            "200 OK",
+            None,
+            r#"{"version":"new","agents":[],"waits":{}}"#,
+        );
+        pulses
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap();
+        assert!(updates.lock().unwrap().take().unwrap().result.is_ok());
+    }
+
+    #[test]
     fn a_new_revision_and_shutdown_stop_old_requests_between_pages() {
         use crate::hq::attention_tests::{receive, respond, server};
         let (client, listener) = server();
         let (wake, pulses) = mpsc::channel();
-        let (requests, updates) = start(client, move || {
+        let (requests, updates) = start(client, Default::default(), move || {
             let _ = wake.send(());
         })
         .unwrap();

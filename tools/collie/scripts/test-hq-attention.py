@@ -216,6 +216,27 @@ def verify_archive_limits(server):
     print("PASS bounded sparse archive preserves all multilingual updates and matching waits")
 
 
+def verify_large_reads(server):
+    # Diffs and repository inventories are one-shot reads. Compression must
+    # preserve source tickets without converting a request into a 304.
+    patch = b"".join(f"+    apply_change({i}, 'project/review')\n".encode() for i in range(5000))
+    server.review = SimpleNamespace(diff=lambda *_: (patch, "fixture"))
+    server.diff_context = SimpleNamespace(headers=lambda source: [("X-Collie-Test", source)])
+    server.repos = SimpleNamespace(current=lambda _: {"repos": [f"/projects/{i}" for i in range(3000)]})
+    for path in ["/v1/review/diff?fixture", "/v1/repos"]:
+        status, headers, raw = get(server, path=path)
+        assert status == 200 and len(raw) >= 32768 and not headers["Content-Encoding"]
+        assert get(server, path=path, encoding="gzip;q=0")[2] == raw
+        status, headers, data = get(server, "*", path=path, encoding="br, gzip")
+        assert status == 200 and headers["Content-Encoding"] == "gzip", path
+        assert not headers["ETag"] and headers["Vary"] == "Accept-Encoding"
+        assert gzip.decompress(data) == raw and int(headers["Content-Length"]) == len(data) < len(raw)
+        if "diff" in path:
+            assert headers["X-Collie-Test"] == "fixture" and raw == patch
+        assert get(server, path=path, token="wrong", encoding="gzip")[0] == 404
+        print(f"PASS {path} {len(raw)} → {len(data)} bytes")
+
+
 def verify_gzip(server):
     # Enough real notes to exceed the SSH compressor's 32 KiB window.
     with host["open_db"](server.root) as db:
@@ -294,6 +315,19 @@ def workspace_feeds(server):
 
 def verify_workspaces(server):
     with workspace_feeds(server) as (pulls, brief):
+        entry = dict(key="EP-1", title="Run", updated=1, total=0)
+        model = dict(entry, stories={})
+        server.epic = SimpleNamespace(
+            list=lambda agents: dict(entries=[entry]),
+            detail=lambda key, agents, pulls, reviews, force: model,
+        )
+        server.review.epic_evidence = lambda: ([], [])
+        verify_feed(server, "/v1/epics", lambda: entry.update(updated=2))
+        detail = "/v1/epics/detail?key=EP-1"
+        verify_feed(server, detail, lambda: model.update(sources_pending=True))
+        tag = get(server, path=detail)[1]["ETag"]
+        status, _, data = get(server, tag, path=detail + "&force=1")
+        assert status == 200 and json.loads(data) == model
         verify_feed(server, "/v1/review", lambda: pulls[0].update(title="Revised title"))
         conn = HTTPConnection(*server.server_address, timeout=5)
         try:
@@ -318,5 +352,6 @@ if __name__ == "__main__":
         verify_archive_pages(server)
     with fixture() as server:
         verify_gzip(server)
+        verify_large_reads(server)
     with fixture() as server:
         verify_archive_limits(server)

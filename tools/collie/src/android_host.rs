@@ -6,9 +6,9 @@ use jni::{
 };
 use std::sync::{Arc, Mutex};
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
-use crate::polling::Interest;
+use crate::polling::{Interest, PreviewInterest};
 use tokio::sync::watch;
 
 static INTEREST: std::sync::LazyLock<watch::Sender<Interest>> =
@@ -18,10 +18,40 @@ pub(crate) fn catalog_interest() -> watch::Receiver<Interest> {
     INTEREST.subscribe()
 }
 
+// Keep changes of workspace out of the catalog and phone alert channels.
+static PREVIEW: std::sync::LazyLock<watch::Sender<PreviewInterest>> =
+    std::sync::LazyLock::new(|| watch::Sender::new(PreviewInterest::default()));
+
+pub(crate) fn preview_interest() -> watch::Receiver<PreviewInterest> {
+    PREVIEW.subscribe()
+}
+
+pub(crate) fn set_command_hidden(hidden: bool) {
+    if PREVIEW.borrow().command_hidden != hidden {
+        PREVIEW.send_modify(|state| state.command_hidden = hidden);
+    }
+}
+
+pub(crate) fn refresh_preview_policy() {
+    PREVIEW.send_if_modified(|state| {
+        let next = PreviewInterest {
+            visible: interest().visible,
+            saver: crate::polling::current().saver,
+            ..*state
+        };
+        std::mem::replace(state, next) != next
+    });
+}
+
 static REFRESH_ON_RESUME: AtomicBool = AtomicBool::new(false);
 
 fn set_visible(visible: bool) {
-    if INTEREST.send_if_modified(|state| std::mem::replace(&mut state.visible, visible) != visible) {
+    if INTEREST.send_if_modified(|state| std::mem::replace(&mut state.visible, visible) != visible)
+    {
+        if !visible {
+            set_metered(None);
+        }
+        refresh_preview_policy();
         if visible {
             crate::worker::resume_connections();
         } else {
@@ -54,6 +84,74 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_setActivityVisib
 ) {
     update_current(env, activity, |_| {
         set_visible(visible != jni::sys::JNI_FALSE);
+    });
+}
+
+// When Android has not reported capabilities yet, err on the side of
+// saving data for users who opted into metered-only polling.
+// Keep uncertainty distinct for the usage meter. A hidden activity does
+// not observe network changes, so never bill that traffic to either class.
+const UNKNOWN: u8 = 0;
+const METERED: u8 = 1;
+const UNMETERED: u8 = 2;
+static NETWORK: AtomicU8 = AtomicU8::new(UNKNOWN);
+static METER_CHANGED: AtomicBool = AtomicBool::new(false);
+
+fn set_metered(metered: Option<bool>) {
+    let next = match metered {
+        None => UNKNOWN,
+        Some(true) => METERED,
+        Some(false) => UNMETERED,
+    };
+    let previous = NETWORK.swap(next, Ordering::Relaxed);
+    if (previous == UNMETERED) != (next == UNMETERED) {
+        METER_CHANGED.store(true, Ordering::Release);
+        refresh_preview_policy();
+    }
+}
+
+pub(crate) fn take_meter_change() -> bool {
+    METER_CHANGED.swap(false, Ordering::Acquire)
+}
+
+pub(crate) fn metered() -> bool {
+    network_metering().unwrap_or(true)
+}
+
+pub(crate) fn network_metering() -> Option<bool> {
+    match NETWORK.load(Ordering::Relaxed) {
+        METERED => Some(true),
+        UNMETERED => Some(false),
+        _ => None,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_collie_prototype_CollieActivity_setMetered(
+    env: JNIEnv<'_>,
+    activity: JObject<'_>,
+    value: jni::sys::jboolean,
+    known: jni::sys::jboolean,
+) {
+    update_current(env, activity, |_| {
+        if interest().visible {
+            set_metered((known != 0).then_some(value != 0));
+        }
+    });
+}
+
+// A restored network can also wake a backed-off HQ reader. The UI
+// consumes the same coalesced flag as a foreground transition.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_collie_prototype_CollieActivity_networkAvailable(
+    env: JNIEnv<'_>,
+    activity: JObject<'_>,
+) {
+    update_current(env, activity, |_| {
+        if interest().visible {
+            REFRESH_ON_RESUME.store(true, Ordering::Release);
+            crate::worker::resume_connections();
+        }
     });
 }
 
@@ -138,11 +236,20 @@ pub(crate) fn with_activity<T>(
 
 /// TrafficStats returns a negative sentinel if Android cannot supply
 /// counters for this UID. A detached Activity is also unavailable.
-pub(crate) fn network_bytes() -> Option<u64> {
-    with_activity(|env, host| env.call_method(host, "collieNetworkBytes", "()J", &[])?.j())
-        .ok()
-        .flatten()
-        .and_then(|bytes| bytes.try_into().ok())
+/// Pair both readings from the same host. Elapsed realtime includes deep
+/// sleep and stays monotonic across wall-clock corrections and folds.
+pub(crate) fn network_sample() -> Option<(u64, u64)> {
+    let (bytes, seconds) = with_activity(|env, host| {
+        let bytes = env
+            .call_method(host, "collieNetworkBytes", "()J", &[])?
+            .j()?;
+        let seconds = env
+            .call_method(host, "collieElapsedSeconds", "()J", &[])?
+            .j()?;
+        Ok((bytes, seconds))
+    })
+    .ok()??;
+    Some((bytes.try_into().ok()?, seconds.try_into().ok()?))
 }
 
 pub(crate) fn dispatch(method: &str, data: &str) -> jni::errors::Result<bool> {

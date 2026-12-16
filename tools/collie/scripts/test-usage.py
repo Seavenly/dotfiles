@@ -21,6 +21,15 @@ def prove(root, binary, output):
     codex.write_text(f"""#!{sys.executable}
 import json
 import sys
+from pathlib import Path
+usage = Path(__file__).with_name("used")
+used = int(usage.read_text()) if usage.exists() else 41
+if used == 43:
+    # The next refresh fails once, with a previous meter still available.
+    usage.write_text("-1")
+elif used == -1:
+    usage.write_text("44")
+    sys.exit(1)
 assert sys.argv[1:4] == ["app-server", "--listen", "stdio://"]
 hello = json.loads(input())
 assert hello["method"] == "initialize"
@@ -29,7 +38,7 @@ assert json.loads(input())["method"] == "initialized"
 read = json.loads(input())
 assert read["method"] == "account/rateLimits/read"
 print(json.dumps({{"id": read["id"], "result": {{"rateLimits": {{
-    "primary": {{"usedPercent": 41, "windowDurationMins": 300, "resetsAt": {reset}}},
+    "primary": {{"usedPercent": used, "windowDurationMins": 300, "resetsAt": {reset}}},
     "secondary": {{"usedPercent": 99, "windowDurationMins": 10080, "resetsAt": {expired}}},
 }}}}}}), flush=True)
 """)
@@ -43,6 +52,8 @@ print(json.dumps({{"id": read["id"], "result": {{"rateLimits": {{
         XDG_CONFIG_HOME=str(root / "config"), REX_SERVER=str(root / "unused-rex.sock"),
         CLAUDE_CONFIG_DIR=str(config), COLLIE_HQ_STATE=str(root / "state" / "collie-hq"),
     )
+    # HQ prefers mise shims over PATH. Never launch a real provider in this fixture.
+    env["MISE_DATA_DIR"] = str(root / "mise")
     script = Path(__file__).with_name("hq-host.py")
     subprocess.run([sys.executable, str(script), "setup-claude-usage"], env=env, check=True)
     settings = json.loads(settings_file.read_text())
@@ -50,7 +61,7 @@ print(json.dumps({{"id": read["id"], "result": {{"rateLimits": {{
     subprocess.run(shlex.split(settings["statusLine"]["command"]), check=True, text=True,
                    input=json.dumps({"session_id": "private-id", "rate_limits": {
                        "five_hour": {"used_percentage": 63, "resets_at": reset},
-                       "seven_day": {"used_percentage": 22, "resets_at": weekly},
+                       "seven_day": {"used_percentage": 99.9, "resets_at": weekly},
                    }}))
     settings["statusLine"]["command"] = "existing-status-line"
     settings_file.write_text(json.dumps(settings))
@@ -86,6 +97,33 @@ print(json.dumps({{"id": read["id"], "result": {{"rateLimits": {{
                        for account in data["accounts"])
             assert all(account["windows"][0]["duration_seconds"] == 18000 for account in data["accounts"])
             assert "private-id" not in json.dumps(data)
+            # A damaged status-line entry must not invalidate the whole Usage
+            # view or expose unrelated metadata when the cache is read back.
+            cache = root / "state" / "collie-hq" / "claude-usage.json"
+            good = json.loads(cache.read_text())
+            broken = json.loads(cache.read_text())
+            broken["windows"][0]["session_id"] = "private-id"
+            broken["windows"][:0] = [
+                {"label": "5h", "resets_at": reset},
+                {"label": "7d", "used": "unknown", "resets_at": weekly},
+                {"label": "7d", "used": 88, "resets_at": 2**80},
+            ]
+            cache.write_text(json.dumps(broken))
+            with urlopen(request, timeout=3) as response:
+                assert json.load(response) == data, "Malformed Claude meters escaped the usage reader"
+            cache.write_text(json.dumps(good))
+            # An ordinary reopen uses HQ's cached result. Explicit Refresh must
+            # consult the provider even if the user just opened the dialog.
+            (root / "used").write_text("42")
+            with urlopen(request, timeout=3) as response:
+                assert json.load(response)["accounts"][0]["windows"][0]["used"] == 41
+            request.add_header("Cache-Control", "no-cache")
+            with urlopen(request, timeout=3) as response:
+                assert json.load(response)["accounts"][0]["windows"][0]["used"] == 42, "Refresh served stale usage"
+            (root / "used").write_text("41")
+            with urlopen(request, timeout=3) as response:
+                assert json.load(response)["accounts"][0]["windows"][0]["used"] == 41
+            (root / "used").write_text("43")
             print("PASS HQ authorizes usage and limits the response to the supported providers and meter fields")
             subprocess.run([str(binary), "--proof", str(output)], env=dict(
                 env, COLLIE_DEMO="1", COLLIE_FOLDED_TERMINAL_PROOF="1", COLLIE_USAGE_UI_PROOF="1",

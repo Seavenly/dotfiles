@@ -101,6 +101,7 @@ pub(super) fn run(mut state: State, dir: &Path) -> Result<()> {
             issues.push(format!("{route} bad dismissal {exit:?}"));
         }
     }
+    phone_commands(&mut rt, dir)?;
     search_alerts(&mut rt, dir)?;
     connection(&mut rt, dir, &mut issues)?;
     dialogs(&mut rt, dir, &mut issues)?;
@@ -320,6 +321,10 @@ fn settings(rt: &mut Runtime<State>, dir: &Path, issues: &mut Vec<String>) -> Re
         rt.update(|s, _| crate::command_ui::traffic::fixture(s, 129_000_000, 330));
         step(rt);
         visible_controls(rt, &keys)?;
+        let tree = rt.accessibility_json().to_string();
+        ensure!(tree.contains("114.3 KB per minute on average"));
+        ensure!(tree.contains("Metered") && tree.contains("Unmetered") && tree.contains("50.0 KB"));
+        visible_controls(rt, &["data-networks"])?;
         capture_presented(rt, &dir.join(format!("measure-{width}-clear.png")))?;
         let after = controls(rt)?;
         if before != after {
@@ -330,6 +335,23 @@ fn settings(rt: &mut Runtime<State>, dir: &Path, issues: &mut Vec<String>) -> Re
         tap(rt, keys[0])?;
         rt.update(|s, _| crate::command_ui::traffic::fixture(s, 128_600_000, 120));
     }
+    rt.set_viewport((320., 320.), 1.);
+    rt.update(|_, tx| tx.focus("close-shortcuts", true));
+    step(rt);
+    let revision = rt.state.terminal_interaction_revision;
+    for (key, target) in [
+        (rune::Key::Home, "shortcut-theme"),
+        (rune::Key::End, "data-measure"),
+        (rune::Key::Home, "shortcut-theme"),
+    ] {
+        rt.key(key.into());
+        for _ in 0..10 {
+            step(rt);
+        }
+        visible_controls(rt, &[target])?;
+        ensure!(revision == rt.state.terminal_interaction_revision);
+    }
+    println!("PASS Home and End navigate Settings without sending terminal input");
     tap(rt, "close-shortcuts")?;
     Ok(())
 }
@@ -390,6 +412,32 @@ fn connection(rt: &mut Runtime<State>, dir: &Path, issues: &mut Vec<String>) -> 
     Ok(())
 }
 
+fn phone_commands(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    rt.set_system_reduced_motion(true);
+    for width in [390., 280.] {
+        rt.set_viewport((width, 760.), 1.);
+        step(rt);
+        tap(rt, "show-finder")?;
+        tap(rt, "finder-commands")?;
+        rt.set_keyboard_inset(570.);
+        step(rt);
+        screenshot(rt, &dir.join(format!("commands-{width}.png")))?;
+        let (list, _) = rt.presented("palette-results").context("Commands list")?;
+        ensure!((list[3] - 100.0).abs() < 1.0, "Expected two whole rows above the keyboard: {list:?}");
+        rt.ime(rune::Ime::Commit("toggle".into()));
+        step(rt);
+        screenshot(rt, &dir.join(format!("commands-toggle-{width}.png")))?;
+        visible_controls(rt, &["palette-query", "palette-close", "palette-tasks",
+            "palette-command/sidebar", "palette-command/inspector"])?;
+        ensure!(rt.find("palette-hint/sidebar").is_some() == (width >= 390.0));
+        tap(rt, "palette-close")?;
+        rt.set_keyboard_inset(0.);
+        step(rt);
+    }
+    println!("PASS Commands fits a folded screen above a tall keyboard");
+    Ok(())
+}
+
 fn search_alerts(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_system_reduced_motion(true);
     rt.set_viewport((360., 760.), 1.);
@@ -421,8 +469,25 @@ fn search_alerts(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             })
             .collect();
     });
-    rt.update(|s, tx| s.open_notifications(tx));
+    let terminal = rt.state.snapshot.selected.clone();
+    rt.key(palette_chord());
     step(rt);
+    rt.paste("search alerts");
+    step(rt);
+    tap(rt, "palette-command/search-notifications")?;
+    step(rt);
+    ensure!(focused(rt, "notification-query"));
+    android_back(rt);
+    ensure!(rt.state.show_notifications && rt.find("notification-query").is_none());
+    tap(rt, "close-notifications")?;
+    ensure!(rt.state.snapshot.selected == terminal);
+    rt.key(palette_chord());
+    step(rt);
+    rt.paste("open notifications");
+    step(rt);
+    tap(rt, "palette-command/notifications")?;
+    step(rt);
+    ensure!(rt.state.show_notifications && rt.find("notification-query").is_none());
     screenshot(rt, &dir.join("inbox-many.png"))?;
     tap(rt, "notification-search")?;
     ensure!(focused(rt, "notification-query"));
@@ -510,11 +575,21 @@ fn terminal_info(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "mobile-details")?;
     visible_controls(rt, &["show-agent-usage", "inspector-terminal-details"])?;
     screenshot(rt, &dir.join("terminal-only-details.png"))?;
+    visible_controls(rt, &["rename-space", "copy-working-directory"])?;
     tap(rt, "inspector-terminal-details")?;
-    for width in [412., 280., 256.] {
+    ensure!(rt.find("copy-working-directory").is_none());
+    tap(rt, "inspector-terminal-details")?;
+    for width in [412., 280., 256., 195.] {
         rt.set_viewport((width, 800.), 1.);
         step(rt);
         screenshot(rt, &dir.join(format!("terminal-info-{width}.png")))?;
+        let elements = rt.elements();
+        let heading = elements.iter().find(|node| node.text.as_deref() == Some("Working directory"))
+            .context("Working directory label")?.rect;
+        let copy = rt.presented("copy-working-directory").context("Copy path")?.0;
+        if width == 195. {
+            ensure!(copy[1] >= heading[1] + heading[3], "Stack actions at hinge width: {heading:?} {copy:?}");
+        }
         for key in [
             "inspector-terminal-details",
             "rename-space",
@@ -539,6 +614,9 @@ fn terminal_info(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "usage-connection")?;
     visible_controls(rt, &["connection-close"])?;
     ensure!(rt.find("usage-close").is_none());
+    visible_controls(rt, &["server-toggle", "server-diagnostics"])?;
+    android_back(rt);
+    visible_controls(rt, &["usage-close", "usage-connection"])?;
     android_back(rt);
     if rt.state.compact_drawer.is_some() {
         android_back(rt);

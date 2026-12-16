@@ -79,6 +79,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, start: Instant) -> Result
 pub(super) fn states(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let saved = rt.state.snapshot.clone();
     rt.set_viewport((390., 800.), 1.);
+    let mut servers_position = None;
     for (key, connection) in [
         ("connecting", Connection::Connecting),
         ("offline", Connection::Offline("Network unavailable".into())),
@@ -94,12 +95,23 @@ pub(super) fn states(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         screenshot(rt, &dir.join(format!("phone-{key}.png")))?;
         if key != "empty" {
             visible_controls(rt, &["terminal-connection-details"])?;
+            let position = rt.find("terminal-connection-details");
+            if key == "connecting" {
+                servers_position = position;
+            } else {
+                ensure!(position == servers_position, "Servers moved between retry attempts");
+                visible_controls(rt, &["terminal-retry"])?;
+            }
             tap(rt, "terminal-connection-details")?;
             visible_controls(rt, &["connection-close"])?;
             android_back(rt);
             ensure!(rt.find("connection-dialog").is_none());
         }
         if key == "offline" {
+            rt.set_viewport((195., 640.), 1.);
+            rt.set_keyboard_inset(390.);
+            screenshot(rt, &dir.join("offline-195.png"))?;
+            visible_controls(rt, &["terminal-recovery-heading", "terminal-retry", "terminal-connection-details"])?;
             rt.set_viewport((272., 640.), 1.);
             rt.set_keyboard_inset(390.);
             rt.update(|s, _| {

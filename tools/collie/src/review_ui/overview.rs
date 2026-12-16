@@ -1,7 +1,7 @@
 use super::{ReviewState, labels, subhead};
 use crate::{
     State, theme,
-    ui::{chrome_button, color, divider, font, label, primary_button},
+    ui::{chrome_button, color, controls::target_size, divider, font, label, primary_button},
 };
 use collie::review_diff::escaped_path;
 use collie::{
@@ -21,27 +21,27 @@ pub(super) struct Exposure {
     conversation: bool,
 }
 
-pub(super) fn view(r: &ReviewState, key: &str, launch_available: bool) -> El {
+pub(super) fn view(r: &ReviewState, key: &str, launch_available: bool, touch: bool) -> El {
     let mut content = col()
         .w_full()
         .min_w(0.0)
         .gap(14.0)
         .padding(16.0)
-        .children(overview_actions(r, key, launch_available).map(|bar| bar.key("review-overview-actions")));
+        .children(overview_actions(r, key, launch_available, touch).map(|bar| bar.key("review-overview-actions")));
     match r.overview.as_ref() {
         Some(Ok(data)) => {
             content = content.child(review_summary(data, r.selected_pull()));
             if let Some(discussion) = &data.discussion {
                 content = content.child(review_discussion(
                     discussion,
-                    DiscussionPane::Review(r.discussion_exposure),
+                    DiscussionPane::Review(r.discussion_exposure, touch),
                     r.selected_pull(),
                     r.overview_columns,
                 ).key("review-overview-discussion"));
             } else if let Some(error) = &data.discussion_error {
                 content = content
                     .child(label(error).key("review-overview-discussion-error").wrap())
-                    .child(row().key("review-discussion-error-actions").child(retry("review-discussion-retry")));
+                    .child(row().key("review-discussion-error-actions").child(retry("review-discussion-retry", touch)));
             }
         }
         Some(Err(error)) => {
@@ -53,7 +53,7 @@ pub(super) fn view(r: &ReviewState, key: &str, launch_available: bool) -> El {
                         .color(color(theme::WORKING))
                         .wrap(),
                 )
-                .child(row().key("review-overview-error-actions").child(retry("review-overview-retry")));
+                .child(row().key("review-overview-error-actions").child(retry("review-overview-retry", touch)));
         }
         None => content = content.child(label("Reading GitHub details…").key("review-overview-loading")),
     }
@@ -95,11 +95,13 @@ pub(super) fn view(r: &ReviewState, key: &str, launch_available: bool) -> El {
         .child(content)
 }
 
-fn retry(key: &str) -> El {
-    chrome_button(key, "Retry details", false, |s, _| s.request_overview(true)).press_on_return()
+fn retry(key: &str, touch: bool) -> El {
+    chrome_button(key, "Retry details", false, |s, _| s.request_overview(true))
+        .press_on_return()
+        .h(target_size(touch, 28.0))
 }
 
-fn overview_actions(r: &ReviewState, key: &str, launch_available: bool) -> Option<El> {
+fn overview_actions(r: &ReviewState, key: &str, launch_available: bool, touch: bool) -> Option<El> {
     let launch = launch_available.then(|| {
         let (key, caption, depth) = if r.has_new_feedback(key) {
             (
@@ -117,6 +119,7 @@ fn overview_actions(r: &ReviewState, key: &str, launch_available: bool) -> Optio
         primary_button(key, caption, move |s, tx| {
             s.begin_review_launch(depth, tx);
         })
+        .h(target_size(touch, 30.0))
     });
     let status = r.selected_pull().and_then(|pull| {
         if pull.lane == Lane::Team {
@@ -144,6 +147,7 @@ pub(crate) fn inspector_view(
     pull: Option<&Pull>,
     key: &str,
     expanded_thread: Option<&str>,
+    touch: bool,
 ) -> El {
     let (state, decision, _) = review_state(pr, pull);
     let mut card = col()
@@ -161,6 +165,7 @@ pub(crate) fn inspector_view(
             DiscussionPane::Inspector(InspectorDiscussion {
                 pr: key,
                 expanded_thread,
+                touch,
             }),
             pull,
             false,
@@ -190,7 +195,7 @@ pub(crate) fn inspector_view(
 
 #[derive(Clone, Copy)]
 enum DiscussionPane<'a> {
-    Review(Exposure),
+    Review(Exposure, bool),
     Inspector(InspectorDiscussion<'a>),
 }
 
@@ -198,6 +203,16 @@ enum DiscussionPane<'a> {
 struct InspectorDiscussion<'a> {
     pr: &'a str,
     expanded_thread: Option<&'a str>,
+    touch: bool,
+}
+
+impl DiscussionPane<'_> {
+    fn touch(self) -> bool {
+        match self {
+            Self::Review(_, touch) => touch,
+            Self::Inspector(panel) => panel.touch,
+        }
+    }
 }
 
 fn review_discussion(
@@ -209,7 +224,7 @@ fn review_discussion(
     let seen = pull.map(|pull| pull.feedback_seen_at.as_deref().unwrap_or(""));
     let ordered_threads = ordered_threads(discussion, seen);
     let (threads, notes) = match pane {
-        DiscussionPane::Review(exposure) => (
+        DiscussionPane::Review(exposure, _) => (
             if exposure.threads {
                 discussion.threads.len()
             } else {
@@ -271,7 +286,7 @@ fn review_discussion(
             ))
             .children(discussion.conversation.iter().take(notes).enumerate().map(
                 |(index, note)| {
-                    let compact = matches!(pane, DiscussionPane::Review(_));
+                    let compact = matches!(pane, DiscussionPane::Review(..));
                     let browser = browser_action(
                         &format!("review-conversation/{index}"),
                         note,
@@ -321,7 +336,7 @@ fn ordered_threads<'a>(discussion: &'a Discussion, seen: Option<&str>) -> Vec<(&
 }
 
 fn discussion_heading(title: &str, pane: DiscussionPane<'_>, extra: usize, threads: bool) -> El {
-    let DiscussionPane::Review(exposure) = pane else {
+    let DiscussionPane::Review(exposure, touch) = pane else {
         return subhead(title);
     };
     if extra == 0 {
@@ -352,7 +367,7 @@ fn discussion_heading(title: &str, pane: DiscussionPane<'_>, extra: usize, threa
         .flex_wrap()
         .gap(6.0)
         .items_center()
-        .child(subhead(title).grow(1.0))
+        .child(subhead(title).grow(1.0).wrap())
         .child(
             chrome_button(key, &caption, false, move |s, _| {
                 let state = &mut s.review.discussion_exposure;
@@ -363,7 +378,7 @@ fn discussion_heading(title: &str, pane: DiscussionPane<'_>, extra: usize, threa
                 };
                 *selected = !*selected;
             })
-            .h(23.0)
+            .h(target_size(touch, 23.0))
             .px(6.0)
             .label(format!("{caption} {detail}"))
             .press_on_return()
@@ -398,7 +413,7 @@ fn thread_card(thread: &Thread, note: &Note, pane: DiscussionPane<'_>, unseen: u
             .truncate_head()
             .help_when_truncated(&location)
     } else {
-        thread_location(thread, &location)
+        thread_location(thread, &location, pane.touch())
     };
     let browser = browser_action(
         &format!("review-thread-browser/{}", thread.id),
@@ -453,6 +468,8 @@ fn inspector_thread_card(
         }))
         .w_full()
         .min_w(0.0)
+        .min_h(target_size(inspector.touch, 0.0))
+        .justify_center()
         .gap(3.0)
         .child(heading)
         .children((!expanded && !note.body.is_empty()).then(|| {
@@ -484,7 +501,7 @@ fn inspector_thread_card(
         }))
 }
 
-fn thread_location(thread: &Thread, location: &str) -> El {
+fn thread_location(thread: &Thread, location: &str, touch: bool) -> El {
     let id = thread.id.clone();
     let anchor = super::Anchor::for_thread(thread);
     chrome_button(&thread_key(&id), "", false, move |s, tx| {
@@ -494,7 +511,7 @@ fn thread_location(thread: &Thread, location: &str) -> El {
     .label(format!("Open thread in diff · {location}"))
     .press_on_return()
     .justify_start()
-    .h(23.0)
+    .h(target_size(touch, 23.0))
     .px(4.0)
     .gap(5.0)
     .child(
@@ -519,7 +536,7 @@ fn inspector_patch_action(thread: &Thread, inspector: InspectorDiscussion<'_>) -
     )
     .role("link")
     .press_on_return()
-    .h(27.0)
+    .h(target_size(inspector.touch, 27.0))
     .px(8.0)
 }
 
@@ -557,7 +574,7 @@ pub(super) fn reveal_thread(r: &mut ReviewState, id: &str, tx: &mut Tx) {
     }
 }
 
-pub(super) fn patch_thread(thread: &Thread, seen: Option<&str>) -> El {
+pub(super) fn patch_thread(thread: &Thread, seen: Option<&str>, touch: bool) -> El {
     let note = thread.displayed_note(seen);
     let id = thread.id.clone();
     let actions = action_row()
@@ -571,13 +588,13 @@ pub(super) fn patch_thread(thread: &Thread, seen: Option<&str>) -> El {
                 },
             )
             .press_on_return()
-            .h(27.0)
+            .h(target_size(touch, 27.0))
             .px(8.0),
         )
         .children(browser_action(
             &format!("diff-thread-browser/{}", thread.id),
             note,
-            DiscussionPane::Review(Exposure::default()),
+            DiscussionPane::Review(Exposure::default(), touch),
             false,
         ));
     note_view(note, None, None, thread.new_feedback(seen))
@@ -589,7 +606,7 @@ pub(super) fn patch_thread(thread: &Thread, seen: Option<&str>) -> El {
 
 fn browser_action(key: &str, note: &Note, pane: DiscussionPane<'_>, compact: bool) -> Option<El> {
     let url = note.url.clone()?;
-    let in_review = matches!(pane, DiscussionPane::Review(_));
+    let in_review = matches!(pane, DiscussionPane::Review(..));
     let open = move |s: &mut State, tx: &mut Tx| {
         if let Err(error) = tx.open_url(&url) {
             if in_review {
@@ -604,10 +621,11 @@ fn browser_action(key: &str, note: &Note, pane: DiscussionPane<'_>, compact: boo
         .press_on_return()
         .label("Open discussion on GitHub")
         .help("Open discussion on GitHub");
+    let touch = pane.touch();
     Some(if compact {
-        button.size(24.0, 22.0).px(4.0)
+        button.size(target_size(touch, 24.0), target_size(touch, 22.0)).px(4.0)
     } else {
-        button.h(27.0).px(8.0)
+        button.h(target_size(touch, 27.0)).px(8.0)
     })
 }
 

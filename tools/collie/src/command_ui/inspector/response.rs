@@ -78,7 +78,7 @@ fn ready(s: &State, target: &Target) -> bool {
         && s.snapshot
             .frame
             .as_ref()
-            .is_some_and(|frame| &frame.target == target)
+            .is_some_and(|frame| frame.live_for(target))
         && s.hq_error.is_none()
         && s.hq_worker.as_ref().is_some_and(|worker| {
             let owner = collie::server_id::server_of(&target.session);
@@ -134,11 +134,19 @@ pub(super) fn editor(s: &State, question: &Question) -> Option<El> {
                             if retry { "Retry send" } else { "Send draft" },
                             true,
                             move |s, tx| {
-                                if s.command.inspector.reply.as_deref() == Some(&id)
-                                    && current(s, &id, &owner, &target).is_some()
-                                    && ready(s, &target)
-                                {
-                                    composer::submit(s, false, &target, tx);
+                                let (id, owner) = (id.clone(), owner.clone());
+                                let dest = composer::Destination {
+                                    review: false,
+                                    target: target.clone(),
+                                    focus: EDITOR,
+                                    valid: Box::new(move |s, expected| {
+                                        s.command.inspector.reply.as_deref() == Some(&id)
+                                            && current(s, &id, &owner, expected).is_some()
+                                            && ready(s, expected)
+                                    }),
+                                };
+                                composer::submit(s, dest, tx);
+                                if s.retry_send.is_none() {
                                     tx.focus_when_shown(EDITOR, false);
                                 }
                             },

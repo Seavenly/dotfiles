@@ -80,6 +80,11 @@ pub(super) fn run(mut state: State, dir: &Path) -> Result<()> {
                             )?;
                         }
                         ensure!(opacity > 0.0, "Drawer invisible");
+                        let (_, heading) = rt.presented("compact-drawer-header").context("Drawer heading")?;
+                        ensure!(heading + 0.01 >= opacity, "{page} drawer heading faded to {heading} inside panel at {opacity} on frame {n}, reduced={reduced}");
+                        if reduced {
+                            ensure!(opacity >= 0.99, "Reduced motion faded {page} drawer frame {n} to {opacity}");
+                        }
                         rt.frame(1.0 / 60.0);
                     }
                     let label =

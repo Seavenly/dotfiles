@@ -45,6 +45,10 @@ pub(super) enum RoutedTerminal {
     Review(ReviewVisit),
 }
 
+pub(crate) fn agent_scrollbar_key(route: &ReviewAgentRoute) -> String {
+    format!("terminal-scrollback/review-agent/{}", route.serial)
+}
+
 impl RoutedTerminal {
     pub(super) fn target(&self) -> &Target {
         match self {
@@ -116,9 +120,7 @@ impl RoutedTerminal {
                 visit.target.block, visit.selection
             ),
             Self::Review(visit) => match &visit.target {
-                ReviewTarget::Agent(route) => {
-                    format!("terminal-scrollback/review-agent/{}", route.serial)
-                }
+                ReviewTarget::Agent(route) => agent_scrollbar_key(route),
                 ReviewTarget::Tuicr { serial, .. } => {
                     format!("terminal-scrollback/review-tuicr/{serial}")
                 }

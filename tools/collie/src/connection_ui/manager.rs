@@ -13,6 +13,14 @@ use crate::{
 use rune::{El, ScrollSpec, Tx, col, row, text};
 
 #[derive(Default)]
+pub(super) enum ServerOrigin {
+    #[default]
+    Directory,
+    About,
+    Usage(Option<String>),
+}
+
+#[derive(Default)]
 pub(super) enum Page {
     #[default]
     List,
@@ -38,6 +46,11 @@ impl Page {
 
 fn navigate(s: &mut State, page: Page, focus: &str, tx: &mut Tx) {
     let view = &mut s.connection_details;
+    if matches!(page, Page::List | Page::About) {
+        view.server_origin = ServerOrigin::Directory;
+    } else if matches!(view.page, Page::About) {
+        view.server_origin = ServerOrigin::About;
+    }
     view.page = page;
     view.form = None;
     view.error = None;
@@ -45,11 +58,15 @@ fn navigate(s: &mut State, page: Page, focus: &str, tx: &mut Tx) {
     tx.focus_when_shown(focus, tx.by_keys());
 }
 
+pub(super) fn details(s: &mut State, id: &str, tx: &mut Tx) {
+    navigate(s, Page::Details(id.into()), "server-back", tx);
+}
+
 pub(super) fn list(s: &mut State, tx: &mut Tx) {
     navigate(s, Page::List, "connection-close", tx);
 }
 
-fn settings(s: &mut State, id: &str, tx: &mut Tx) {
+pub(super) fn settings(s: &mut State, id: &str, tx: &mut Tx) {
     navigate(s, Page::Server(id.into()), "server-back", tx);
 }
 
@@ -69,11 +86,22 @@ fn home(s: &mut State, tx: &mut Tx) {
 
 fn back(s: &mut State, tx: &mut Tx) {
     match &s.connection_details.page {
-        Page::Server(id) => {
-            let key = format!("server-settings/{id}");
-            navigate(s, Page::List, &key, tx);
-            tx.scroll_into_view_in(Page::List.scroll_key(), &key);
-        }
+        Page::Server(id) => match &s.connection_details.server_origin {
+            ServerOrigin::About => {
+                navigate(s, Page::About, "server-settings/", tx);
+                tx.scroll_into_view_in(Page::About.scroll_key(), "server-settings/");
+            }
+            ServerOrigin::Usage(origin) => {
+                let (server, origin) = (id.clone(), origin.clone());
+                close(s);
+                crate::usage_ui::open_for(s, tx, server, origin);
+            }
+            ServerOrigin::Directory => {
+                let key = format!("server-settings/{id}");
+                navigate(s, Page::List, &key, tx);
+                tx.scroll_into_view_in(Page::List.scroll_key(), &key);
+            }
+        },
         Page::Edit(Some(id)) | Page::Remove(id) => settings(s, &id.clone(), tx),
         Page::Edit(None) => navigate(s, Page::List, "server-add", tx),
         Page::Details(id) => settings(s, &id.clone(), tx),
@@ -172,19 +200,30 @@ pub(super) fn warning(message: &str) -> El {
         .fill(color(theme::ERROR_PANEL))
 }
 
-fn server_row(server: &Server, narrow: bool, touch: bool) -> El {
-    let (state, tone) = status(server);
+fn server_row(server: &Server, narrow: bool, touch: bool, subtitle: &str) -> El {
+    let (_, tone) = status(server);
     let id = server.id.clone();
     let name = &server.name;
-    let subtitle = if server.primary && server.hq {
-        format!("{state} · Primary")
-    } else {
-        state.to_owned()
-    };
+    let mut description = format!("{name}. {subtitle}. {}", server.address);
+    let mut caption = col()
+        .min_w(0.)
+        .grow(1.)
+        .gap(3.)
+        .child(title(name))
+        .child(label(subtitle).truncate().min_w(0.));
+    if let Some(reason) = &server.error {
+        description.push_str(&format!(". {reason}"));
+        let mut preview: String = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+        if let Some((end, _)) = preview.char_indices().nth(140) {
+            preview.truncate(end);
+            preview.push('…');
+        }
+        caption = caption.child(warning(&preview).key(format!("server-warning/{id}")));
+    }
     let open = row()
         .key(format!("server-settings/{id}"))
         .role("button")
-        .label(format!("{name}. {subtitle}. {}", server.address))
+        .label(description)
         .focusable(true)
         .on_press_tx(move |s: &mut State, tx| settings(s, &id, tx))
         .press_on_return()
@@ -199,14 +238,7 @@ fn server_row(server: &Server, narrow: bool, touch: bool) -> El {
         .py(6.)
         .gap(7.)
         .child(dot(tone))
-        .child(
-            col()
-                .min_w(0.)
-                .grow(1.)
-                .gap(3.)
-                .child(title(name))
-                .child(label(&subtitle).truncate().min_w(0.)),
-        )
+        .child(caption)
         .child(label("›"));
     row()
         .key(format!("server-card/{}", server.id))
@@ -220,7 +252,13 @@ fn server_row(server: &Server, narrow: bool, touch: bool) -> El {
 fn directory(servers: &[Server], narrow: bool, touch: bool) -> El {
     let mut body = col().key("server-directory").w_full().gap(7.);
     for server in servers {
-        body = body.child(server_row(server, narrow, touch));
+        let (state, _) = status(server);
+        let subtitle = if server.primary && server.hq {
+            format!("{state} · Primary")
+        } else {
+            state.to_owned()
+        };
+        body = body.child(server_row(server, narrow, touch, &subtitle));
     }
     if let Some(server) = servers.iter().find(|item| item.primary && item.hq) {
         let source = if server.enabled {
@@ -238,22 +276,29 @@ fn directory(servers: &[Server], narrow: bool, touch: bool) -> El {
     body
 }
 
-fn about(s: &State) -> El {
+fn about(s: &State, source: Option<&Server>, narrow: bool, touch: bool) -> El {
     let mut body = col()
         .w_full()
         .gap(10.)
         .child(label(format!("Version {}", crate::CLIENT_VERSION)));
-    if let Some(device) = &s.connection_details.device {
+    if s.connection_details.device.is_some() {
         body = body.child(divider()).child(
             primary_button(
                 "connection-check-updates",
                 "Check for updates",
-                device.update,
+                super::check_updates,
             )
             .h(44.)
             .w_full()
             .border(1., color(theme::BORDER)),
         );
+        if let Some(server) = source {
+            // The update feed can fail while Rex itself is still online.
+            let subtitle = format!("Rex · {}", status(server).0);
+            body = body
+                .child(label("Update server"))
+                .child(server_row(server, narrow, touch, &subtitle));
+        }
     }
     body
 }
@@ -313,13 +358,7 @@ fn actions(s: &State, server: &Server, height: f32) -> El {
             .justify_start()
             .px(5.)
     };
-    body = body.child(link(
-        "server-diagnostics",
-        "Connection details",
-        |s, id, tx| {
-            navigate(s, Page::Details(id.into()), "server-back", tx);
-        },
-    ));
+    body = body.child(link("server-diagnostics", "Connection details", details));
     if server.enabled && servers::multiple(s) {
         body = body.child(action(
             &format!("server-open/{}", server.id),
@@ -337,7 +376,7 @@ fn actions(s: &State, server: &Server, height: f32) -> El {
     }
     if server.enabled && (!server.connected || server.error.is_some()) {
         body = body.child(action("server-retry", "Retry now", |s, id, tx| {
-            if let Err(err) = servers::reconnect(s, id) {
+            if let Err(err) = servers::retry(s, id) {
                 error(s, err, tx);
             } else {
                 s.connection_details.error = None;
@@ -499,7 +538,9 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
                 )),
             )
         }
-        Page::About => ("About Collie", about(s), None),
+        // Android updates use the original SSH profile regardless of which
+        // server supplies Today or owns the currently selected terminal.
+        Page::About => ("About Collie", about(s, find(""), narrow, touch), None),
         Page::Details(id) => {
             let target = id.clone();
             let enabled = servers::is_enabled(s, id);

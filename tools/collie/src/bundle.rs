@@ -95,6 +95,12 @@ impl Tunnel {
         self.bundle.hq.is_some()
     }
 
+    #[cfg(not(target_os = "android"))]
+    pub fn hq_endpoint(&self) -> Option<(&str, &Path)> {
+        let (origin, token) = self.forward.as_ref()?.hq.as_ref()?;
+        Some((origin, token))
+    }
+
     pub fn retry_now(&mut self) {
         self.retry_at = Instant::now();
         self.retry_delay = FIRST_RETRY;

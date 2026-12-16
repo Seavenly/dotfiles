@@ -1,5 +1,6 @@
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
+    collections::BTreeMap,
     rc::Rc,
     sync::{Arc, Weak},
 };
@@ -34,11 +35,12 @@ pub(super) struct View {
     hidden: bool,
     filters_open: bool,
     matches: RefCell<Matches>,
-    scroll_y: Rc<Cell<f32>>,
+    scroll: crate::ui::controls::ListViewport,
 }
 
 #[derive(Default)]
 struct Matches {
+    names: BTreeMap<String, String>,
     snapshot: Weak<Archive>,
     query: String,
     provider: Option<Provider>,
@@ -49,8 +51,14 @@ struct Matches {
 fn rows(s: &State) -> Rc<[usize]> {
     let view = &s.command.inspector.archive;
     let snapshot = Arc::downgrade(&s.archive);
+    let names = if view.query.text.trim().is_empty() {
+        BTreeMap::new()
+    } else {
+        crate::servers::search_names(s)
+    };
     let mut matches = view.matches.borrow_mut();
     if !Weak::ptr_eq(&matches.snapshot, &snapshot)
+        || matches.names != names
         || matches.query != view.query.text
         || matches.provider != view.provider
         || matches.hidden != view.hidden
@@ -62,8 +70,9 @@ fn rows(s: &State) -> Rc<[usize]> {
             hidden: view.hidden,
             rows: s
                 .archive
-                .filter(&view.query.text, view.provider, view.hidden)
+                .filter_with_servers(&view.query.text, view.provider, view.hidden, &names)
                 .into(),
+            names,
         };
     }
     Rc::clone(&matches.rows)
@@ -77,7 +86,7 @@ fn browse_from_top(s: &mut State, tx: &mut Tx) {
     s.pending_resume = None;
     let archive = &mut s.command.inspector.archive;
     let had_choice = archive.choice.take().is_some();
-    if had_choice || archive.scroll_y.get() > 0.0 {
+    if had_choice || archive.scroll.offset() > 0.0 {
         tx.scroll_to_y(SCROLL, 0.0);
     }
 }
@@ -128,11 +137,17 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if super::leave_archive_or_git(s, event, tx) {
         return true;
     }
-    if event.mods != Default::default() || !matches!(event.key, Key::Up | Key::Down | Key::Enter) {
+    if event.mods != Default::default()
+        || !matches!(
+            event.key,
+            Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Enter
+        )
+    {
         return false;
     }
     let rows = rows(s);
     let Some(current) = active(s, &rows) else {
+        tx.live_only();
         return true;
     };
     if event.key == Key::Enter {
@@ -157,19 +172,22 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    s.pending_resume = None;
-    let next = if event.key == Key::Down {
-        (current + 1..rows.len()).find(|&index| s.archive.agents[rows[index]].archive_ready())
+    let steps = if matches!(event.key, Key::PageUp | Key::PageDown) {
+        s.command.inspector.archive.scroll.page(rows.len())
     } else {
-        (0..current)
-            .rev()
-            .find(|&index| s.archive.agents[rows[index]].archive_ready())
-    }
-    .unwrap_or(current);
-    if next == current {
+        1
+    };
+    let ready = |&index: &usize| s.archive.agents[rows[index]].archive_ready();
+    let next = if matches!(event.key, Key::Down | Key::PageDown) {
+        (current + 1..rows.len()).filter(ready).take(steps).last()
+    } else {
+        (0..current).rev().filter(ready).take(steps).last()
+    };
+    let Some(next) = next else {
         tx.live_only();
         return true;
-    }
+    };
+    s.pending_resume = None;
     let id = s.archive.agents[rows[next]].id.clone();
     tx.scroll_into_view_in(SCROLL, row_key(&id));
     let view = &mut s.command.inspector.archive;
@@ -192,9 +210,13 @@ pub(super) fn has_visible_ages(s: &State) -> bool {
 
 fn card(s: &State, agent: &Agent, selected: bool, now: u64, touch: bool) -> El {
     let age = agent.archived_at.and_then(|at| relative_age(at, now));
+    let provider = match crate::servers::label(s, &agent.target) {
+        Some(server) => format!("{server} · {}", agent.provider_name()),
+        None => agent.provider_name().to_owned(),
+    };
     let mut card = col()
         .role("listitem")
-        .label(format!("{} · {}", agent.title, agent.provider_name()))
+        .label(format!("{} · {provider}", agent.title))
         .w_full()
         .gap(6.0)
         .padding(8.0)
@@ -214,7 +236,7 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64, touch: bool) -> El {
                 .w_full()
                 .gap(5.0)
                 .items_center()
-                .child(label(agent.provider_name()))
+                .child(label(&provider).min_w(0.).truncate().help_when_truncated(&provider))
                 .child(el().grow(1.0))
                 .children(age.as_deref().map(label)),
         )
@@ -374,10 +396,7 @@ pub(super) fn view(s: &State, height: f32, touch: bool) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .on_scroll_offset({
-            let offset = Rc::clone(&archive.scroll_y);
-            move |position| offset.set(position.offset[1])
-        });
+        .on_scroll_offset(archive.scroll.observe());
     let mut query = text_input(&archive.query, font(12.0, 450.0))
         .key(SEARCH)
         .role("searchbox")
@@ -469,7 +488,17 @@ pub(super) fn view(s: &State, height: f32, touch: bool) -> El {
         .px(10.0)
         .pt(if short { 4.0 } else { 10.0 })
         .pb(if short { 4.0 } else { 7.0 })
-        .child(query)
+        .child(crate::ui::controls::search_field(
+            query,
+            (!archive.query.text.is_empty()).then(|| {
+                crate::ui::controls::clear_search("archive-clear", SEARCH, touch, |s, tx| {
+                    s.command.inspector.archive.query.clear();
+                    browse_from_top(s, tx);
+                })
+            }),
+            target_size(touch, 31.),
+            touch,
+        ))
         .children(short.then(|| {
             let caption = match (archive.hidden, archive.provider) {
                 (true, _) => "Hidden",
@@ -554,6 +583,7 @@ pub(super) fn view(s: &State, height: f32, touch: bool) -> El {
                     touch,
                 )
             },
-        );
+        )
+        .virtual_overscan(1.0, 0.5);
     stack.child(scroller.child(entries))
 }

@@ -161,6 +161,7 @@ fn start(
     servers::init(s, wake.clone(), home);
     let selected = selected
         .filter(|target| servers::is_enabled(s, crate::server_id::server_of(&target.session)));
+    s.offline_screen = None;
     s.snapshot = Snapshot {
         selected: selected.clone(),
         ..Snapshot::default()
@@ -198,9 +199,9 @@ fn start(
     Ok(())
 }
 
-fn sync_alerts(s: &State) {
+pub(crate) fn sync_alerts(s: &State) {
     if !s.android.joining {
-        system::configure(s.command.desktop_alerts(), &s.android.connections);
+        system::configure(s, &s.android.connections);
     }
 }
 
@@ -209,6 +210,27 @@ pub(crate) fn attach(
     id: &str,
     config: &Config,
 ) -> Result<Option<crate::hq::Worker>> {
+    let profile = server_profile(s, id, config)?;
+    let identity = s.android.identity.clone().context("SSH key unavailable")?;
+    let worker = s.worker.as_ref().context("Rex unavailable")?;
+    let catalog = worker.attach_ssh(id, profile.rex.clone(), identity.clone())?;
+    start_reader(s, id, profile, identity, catalog)
+}
+
+pub(crate) fn restore_hq(
+    s: &mut State,
+    id: &str,
+    config: &Config,
+) -> Result<Option<crate::hq::Worker>> {
+    let profile = server_profile(s, id, config)?;
+    let identity = s.android.identity.clone().context("SSH key unavailable")?;
+    let catalog = s.worker.as_ref().context("Rex unavailable")?
+        .alert_catalog_for(id)
+        .context("Rex server was disconnected")?;
+    start_reader(s, id, profile, identity, catalog)
+}
+
+fn server_profile(s: &State, id: &str, config: &Config) -> Result<ServerProfile> {
     let profile = if id.is_empty() {
         s.android.profile.clone().context("No saved Rex profile")?
     } else {
@@ -230,7 +252,16 @@ pub(crate) fn attach(
             },
         }
     };
-    let identity = s.android.identity.clone().context("SSH key unavailable")?;
+    Ok(profile)
+}
+
+fn start_reader(
+    s: &mut State,
+    id: &str,
+    profile: ServerProfile,
+    identity: Identity,
+    catalog: tokio::sync::watch::Receiver<Arc<[crate::backend::Session]>>,
+) -> Result<Option<crate::hq::Worker>> {
     let wake = s
         .android
         .wake
@@ -239,11 +270,6 @@ pub(crate) fn attach(
     let scope = blake3::hash(&serde_json::to_vec(&profile)?)
         .to_hex()
         .to_string();
-    let worker = s.worker.as_ref().context("Rex unavailable")?;
-    worker.add_ssh(id, profile.rex.clone(), identity.clone(), None)?;
-    let catalog = worker
-        .alert_catalog_for(id)
-        .context("Rex server was disconnected")?;
     let (generation, managed, observe) = system::attention_feed();
     let mut connection = None;
     let result = (|| -> Result<Option<crate::hq::Worker>> {
@@ -267,6 +293,10 @@ pub(crate) fn attach(
         connection = Some((reader.clone(), forward));
         Ok(Some(reader))
     })();
+    // Keep existing Rex alerts running across a failed HQ-only retry.
+    if result.is_err() && s.android.connections.contains_key(id) {
+        return result;
+    }
     // A failed HQ setup must not disable this server's Rex-only alerts.
     let background = BackgroundConnection::start(
         connection,
@@ -307,7 +337,7 @@ pub(crate) fn check_for_updates(s: &mut State) -> Result<()> {
             .identity
             .clone()
             .context("SSH identity unavailable")?;
-        s.android.update_forward = Some(HqForward::start(profile.clone(), identity, 18766)?);
+        s.android.update_forward = Some(HqForward::updates(profile.clone(), identity)?);
     }
     let forward = s
         .android
@@ -434,19 +464,23 @@ fn connect(s: &mut State) {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    crate::android_host::set_command_hidden(s.command_terminal_hidden());
     if crate::android_host::take_resume()
         && let Some(hq) = &s.hq_worker
     {
         hq.resume_attention();
     }
+    let policy_changed = crate::android_host::take_meter_change()
+        && s.command.data_saver()
+        && s.command.saver_metered_only();
     let Some(check) = s.android.pending.take() else {
-        return false;
+        return policy_changed;
     };
     let checked_hq = match check.reply.try_recv() {
         Ok(result) => result,
         Err(TryRecvError::Empty) => {
             s.android.pending = Some(check);
-            return false;
+            return policy_changed;
         }
         Err(TryRecvError::Disconnected) => Err(anyhow::anyhow!("The connection check stopped")),
     };
@@ -527,7 +561,11 @@ pub(crate) fn view(s: &State) -> El {
         .w_full()
         .max_w(500.0)
         .gap(12.0)
-        .child(heading(if s.android.profile.is_some() { "Edit connection" } else { "Connect to Rex" }))
+        .child(heading(if s.android.profile.is_some() {
+            "Edit connection"
+        } else {
+            "Connect to Rex"
+        }))
         .child(note(
             "Connect NetBird, then enter your server’s SSH details.",
         ))

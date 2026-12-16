@@ -36,7 +36,7 @@ pub(crate) struct View {
 
 #[derive(Default)]
 struct Inbox {
-    permission: Option<bool>,
+    permission: Option<(bool, Option<&'static str>)>,
     activation: Option<(String, Option<String>, Option<String>)>,
     reply: Option<(String, String, String)>,
     error: Option<String>,
@@ -365,7 +365,12 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieAlertEve
                 state.access.permitted = permitted;
                 state.sync_access();
             });
-            inbox(|inbox| inbox.permission = Some(permitted));
+            let blocked = match event["blockedChannel"].as_str() {
+                Some("collie-completions") => Some("Completions off"),
+                Some("collie-attention") => Some("Activity alerts off"),
+                _ => None,
+            };
+            inbox(|inbox| inbox.permission = Some((permitted, blocked)));
         });
     }
     let wake = inbox(|inbox| {
@@ -400,6 +405,10 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieAlertEve
 pub(crate) fn setup(wake: Waker) {
     inbox(|inbox| inbox.wake = Some(wake));
     dispatch(json!({ "op": "status" }));
+}
+
+pub(super) fn channel_settings() {
+    dispatch(json!({"op":"channelSettings"}));
 }
 
 pub(crate) fn controls(s: &State) -> Option<El> {
@@ -480,7 +489,8 @@ pub(crate) fn attention_feed() -> (u64, ManagedAgents, impl FnMut(&Attention) + 
     (generation, managed, observe)
 }
 
-pub(crate) fn configure(enabled: bool, connections: &Arc<Connections>) {
+pub(crate) fn configure(s: &State, connections: &Arc<Connections>) {
+    let enabled = s.command.desktop_alerts();
     let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
     let available = !connections.is_empty();
     background(|state| {
@@ -506,7 +516,8 @@ pub(crate) fn configure(enabled: bool, connections: &Arc<Connections>) {
         .map(|(id, c)| {
             (
                 id,
-                json!({"generation":c.generation,"scope":c.scope,"hq":c._hq.is_some()}),
+                json!({"generation":c.generation,"scope":c.scope,"hq":c._hq.is_some(),
+                    "label":crate::servers::alert_label(s, id)}),
             )
         })
         .collect();
@@ -523,8 +534,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             inbox.error.take(),
         )
     });
-    let changed = permission.is_some_and(|allowed| {
-        std::mem::replace(&mut s.desktop_alerts.permission, allowed) != allowed
+    let changed = permission.is_some_and(|(allowed, blocked)| {
+        let previous = std::mem::replace(&mut s.blocked_alert_channel, blocked);
+        std::mem::replace(&mut s.desktop_alerts.permission, allowed) != allowed || previous != blocked
     });
     if let Some((id, scope, reply)) = activation {
         let server = crate::server_id::server_of(&id);

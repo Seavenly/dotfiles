@@ -41,8 +41,11 @@ def run(root, stack, binary, output):
     config = root / "init.lua"
     config.touch()
     socket = root / "rex.sock"
+    # Keep personal shell startup scripts and the first-run Zsh wizard out of this PTY.
+    (root / ".zshrc").touch()
     server = subprocess.Popen([rex, "server", "run", "--listen", f"unix://{socket}", "--state-dir",
                                str(root / "server"), "--config", str(config), "--restore=false"],
+                              env=dict(os.environ, ZDOTDIR=str(root)),
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     stack.callback(stop, server)
     deadline = time.monotonic() + 6

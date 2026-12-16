@@ -574,6 +574,48 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
                 })
             });
         }
+        if mode == "preview-retry" {
+            let root = PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
+            wait(&mut rt, |s| s.snapshot.frame.is_some())?;
+            tap(&mut rt, "terminal")?;
+            rt.key(Key::Text("PREVIEW_ONCE".into()).into());
+            let echoed = |s: &State| s.snapshot.frame.as_ref().is_some_and(|frame| {
+                frame.contents().matches("PREVIEW_ONCE").count() == 1
+            });
+            wait(&mut rt, echoed)?;
+            let epoch = rt.state.snapshot.connection_epoch;
+            rt.set_viewport((390., 760.), 1.);
+            step(&mut rt);
+            std::fs::write(root.join("cut-preview"), "")?;
+            wait(&mut rt, |s| {
+                s.snapshot.terminal_error.is_some() && root.join("preview-rejected").exists()
+            })?;
+            screenshot(&mut rt, &dir.join("preview-offline.png"))?;
+            ensure!(
+                rt.presented("terminal-last-screen").is_some() && !crate::terminal::can_input(&rt.state),
+                "A preview outage should leave the last screen read only"
+            );
+            let tree = rt.accessibility_json();
+            let send = accessibility_node(&tree, "compact-terminal-send").context("Preview Send")?;
+            ensure!(send["states"].as_array().is_some_and(|states|
+                states.contains(&serde_json::json!("disabled"))));
+            visible_controls(&rt, &["retry-terminal-preview", "terminal-preview-details"])?;
+            rt.set_viewport((195., 640.), 1.);
+            rt.set_keyboard_inset(390.);
+            screenshot(&mut rt, &dir.join("preview-offline-195.png"))?;
+            visible_controls(&rt, &["terminal-recovery-heading", "retry-terminal-preview", "terminal-preview-details"])?;
+            rt.set_keyboard_inset(0.);
+            rt.set_viewport((390., 760.), 1.);
+            step(&mut rt);
+            tap(&mut rt, "terminal-preview-details")?;
+            ensure!(rt.find("connection-field/Preview").is_some());
+            tap(&mut rt, "connection-close")?;
+            std::fs::remove_file(root.join("hold-resumed-screen"))?;
+            wait(&mut rt, echoed).context("Command preview stayed disconnected after two faults")?;
+            ensure!(rt.state.snapshot.connection_epoch == epoch, "Control reconnected");
+            eprintln!("PASS Command preview recovered without replaying terminal input");
+            return Ok(());
+        }
         if mode == "resize-retry" {
             return prove_terminal_resize_retry(&mut rt, dir);
         }
@@ -1662,12 +1704,16 @@ fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         ensure!(Instant::now() < deadline, "Usage did not render both providers");
         std::thread::sleep(Duration::from_millis(20));
     }
+    // A terminal may reconnect underneath a still-valid HQ dialog.
+    rt.update(|s, _| s.snapshot.connection_epoch += 1);
+    step(rt);
+    ensure!(rt.find("usage-close").is_some(), "Rex recovery dismissed HQ usage");
     screenshot(rt, &dir.join("folded-agent-usage.png"))?;
     let loaded = rt.presented("usage-close").context("Usage close action")?.0;
     ensure!(loading == loaded, "Usage controls moved on load: {loading:?} -> {loaded:?}");
     let usage = rt.accessibility_json().to_string();
     ensure!(!usage.contains("99% used"), "An expired window still looks active");
-    for expected in ["59% left", "Reset passed", "6d 13h", "Resets in"] {
+    for expected in ["59% left", "99.9% used · 0.1% left", "Reset passed", "6d 13h", "Resets in"] {
         ensure!(usage.contains(expected), "Missing usage detail {expected}");
     }
     rt.set_viewport((195.0, 460.0), 1.0);
@@ -1684,6 +1730,39 @@ fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     ensure!(rt.presented("usage-close").is_some_and(|(r, _)| r == close),
         "Refresh moved the action above the keyboard");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !rt.accessibility_json().to_string().contains("43% used") {
+        ensure!(Instant::now() < deadline, "Refresh did not retrieve current provider usage");
+        std::thread::sleep(Duration::from_millis(20));
+        step(rt);
+    }
+    // Read the bottom meter while a failed refresh returns cached data.
+    rt.key(Key::End.into());
+    step(rt);
+    let viewport = rt.presented("usage-content").context("Usage area")?.0;
+    ensure!(rt.presented("usage-pace").is_none_or(|(r, _)| r[1] < viewport[1]), "End did not scroll Usage");
+    tap(rt, "usage-refresh")?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !rt.accessibility_json().to_string().contains("Could not refresh Codex usage") {
+        ensure!(Instant::now() < deadline, "Missing provider failure");
+        std::thread::sleep(Duration::from_millis(20));
+        step(rt);
+    }
+    screenshot(rt, &dir.join("short-usage-error.png"))?;
+    let viewport = rt.presented("usage-content").context("Usage scroll area")?.0;
+    let error = rt.presented("usage-message").context("Refresh error visible")?.0;
+    ensure!(error[1] >= viewport[1] && error[1] + error[3] <= viewport[1] + viewport[3],
+        "Refresh error outside visible content {error:?} in {viewport:?}");
+    ensure!(rt.accessibility_json().to_string().contains("43% used"));
+    tap(rt, "usage-refresh")?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !rt.accessibility_json().to_string().contains("44% used") {
+        ensure!(Instant::now() < deadline, "Retry did not refresh meters");
+        std::thread::sleep(Duration::from_millis(20));
+        step(rt);
+    }
+    ensure!(rt.find("usage-message").is_none());
+    println!("PASS Usage shows refresh failures above the keyboard and keeps the last reading until retry");
     rt.set_keyboard_inset(0.0);
     rt.set_viewport((412.0, 800.0), 1.0);
     step(rt);
@@ -1717,6 +1796,12 @@ fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "palette-command/agent-usage")?;
     step(rt);
     visible_controls(rt, &["usage-close"])?;
+    // A new HQ connection can have different provider accounts under the
+    // same server ID. Do not accept a late reading from the previous one.
+    let replacement = collie::hq::Worker::from_environment(|| {})?.context("Replacement HQ")?;
+    rt.update(move |s, _| s.hq_worker = Some(replacement));
+    step(rt);
+    ensure!(rt.state.usage.is_none(), "Old account dialog survived an HQ replacement");
     println!("PASS Agent usage opens from folded and docked Details and the desktop command palette");
     Ok(())
 }
@@ -2103,6 +2188,24 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             && active_composer_draft(&rt.state).is_some_and(|draft| draft.focus == caret),
             "Resizing while reordering should preserve draft, focus and caret");
     }
+    let order = rt.state.command.sheet_key_order().to_owned();
+    tap(rt, "sheet-key-reset")?;
+    ensure!(rt.state.command.sheet_key_order().is_empty());
+    visible_controls(rt, &["sheet-key-reset", "sheet-key-done"])?;
+    ensure!(rt.elements().iter().any(|el| el.text.as_deref() == Some("Undo") && !el.exiting));
+    screenshot(rt, &dir.join("folded-command-sheet-keys-undo.png"))?;
+    rt.set_viewport((1000.0, 800.0), 1.0);
+    rt.set_keyboard_inset(240.0);
+    step(rt);
+    visible_controls(rt, &["sheet-key-reset", "sheet-key-done", "collapse-terminal-draft"])?;
+    tap(rt, "sheet-key-reset")?;
+    ensure!(rt.state.command.sheet_key_order() == order, "Undo lost custom terminal keys");
+    visible_controls(rt, &["sheet-key-first", "sheet-key-reset", "sheet-key-done"])?;
+    rt.set_viewport((412.0, 800.0), 1.0);
+    rt.set_keyboard_inset(440.0);
+    step(rt);
+    ensure!(focused(rt, "compact-terminal-input") && active_composer_draft(&rt.state)
+        .is_some_and(|draft| draft.focus == caret), "Undo lost draft focus or caret");
     tap(rt, "sheet-key-done")?;
     visible_controls(rt, &["compact-special-key/z"])?;
     ensure!(active_composer_text(&rt.state) == edited, "Reordering must leave the draft intact");
@@ -2508,6 +2611,8 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     tap(rt, "mobile-details")?;
     capture(rt, &dir.join("command-phone-details.png"))?;
+    let (_, opacity) = rt.presented("compact-drawer-header").context("Details header")?;
+    ensure!(opacity >= 0.99, "Reduced motion faded the Details drawer to {opacity}");
     let ([_, _, width, _], _) = rt.presented("agent-inspector").context("Details drawer")?;
     ensure!(
         width >= 300.0,
@@ -3101,6 +3206,9 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     visible_controls(rt, &["data-saver"])?;
     tap(rt, "data-saver")?;
     ensure!(rt.state.command.data_saver(), "Data saver did not switch on");
+    ensure!(!rt.state.command.saver_metered_only(), "Existing saver should apply everywhere");
+    tap(rt, "saver-metered")?;
+    ensure!(rt.state.command.saver_metered_only());
     ensure!(rt.find("data-refresh").is_none(), "Unsupported counters must stay hidden");
     rt.update(|s, _| crate::command_ui::traffic::fixture(s, 128_600_000, 120));
     step(rt);
@@ -3114,6 +3222,11 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "data-refresh")?;
     ensure!(rt.elements().iter().any(|node| node.key.as_deref() == Some("data-change")
         && node.text.as_deref() == Some("400.0 KB in 3m 30s")), "Traffic mark did not survive dismissal");
+    ensure!(rt.state.command.saver_metered_only(), "Metered preference lost on dismissal");
+    for value in ["SSH · this measurement", "200.0 KB", "100.0 KB", "0 B"] {
+        ensure!(rt.elements().iter().any(|node| node.text.as_deref() == Some(value)),
+            "Missing SSH measurement {value}");
+    }
     capture(rt, &dir.join("settings-data-saver.png"))?;
     tap(rt, "data-measure")?;
     ensure!(!rt.elements().iter().any(|node| node.text.as_deref() == Some("400.0 KB in 3m 30s")));
@@ -3130,6 +3243,17 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "close-shortcuts")?;
     rt.set_keyboard_inset(500.0);
     step(rt);
+    tap(rt, "show-finder")?;
+    tap(rt, "finder-commands")?;
+    rt.ime(rune::Ime::Commit("data saver".into()));
+    step(rt);
+    tap(rt, "palette-command/data-usage")?;
+    for _ in 0..3 {
+        step(rt);
+    }
+    visible_controls(rt, &["data-saver", "close-shortcuts"])?;
+    ensure!(focused(rt, "data-saver"), "Data usage must open at its switch");
+    tap(rt, "close-shortcuts")?;
     rt.update(|s, _| {
         s.last_hq_read = Some(0);
         s.attention.notifications.push(alert);
@@ -3144,6 +3268,13 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     within_active_pane(rt, "notification-dialog", 300.0)?;
     visible_controls(rt, &["close-notifications"])?;
     capture(rt, &dir.join("notifications-fold-keyboard.png"))?;
+    rt.update(|s, _| s.blocked_alert_channel = Some("Completions off"));
+    step(rt);
+    visible_controls(rt, &["phone-channel-settings", "close-notifications"])?;
+    capture(rt, &dir.join("notifications-channel.png"))?;
+    rt.update(|s, _| s.blocked_alert_channel = None);
+    step(rt);
+    ensure!(rt.find("phone-channel-settings").is_none());
     rt.set_keyboard_inset(620.0);
     step(rt);
     within_active_pane(rt, "notification-dialog", 180.0)?;
@@ -3790,6 +3921,7 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
             active_composer_text(&rt.state) == draft,
             "Rex disconnect lost its terminal draft"
         );
+        screenshot(rt, &dir.join("rex-offline-draft.png"))?;
         let shows = |caption| {
             rt.elements().iter().any(|element| {
                 !element.exiting && element.text.as_deref() == Some(caption)
@@ -3798,6 +3930,12 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
         ensure!(
             shows("Reconnecting to Rex…") && !shows("Connection unavailable"),
             "A transient disconnect should show that Rex is reconnecting"
+        );
+        ensure!(
+            rt.presented("terminal-last-screen").is_some()
+                && rt.presented("terminal-grid").is_none()
+                && !crate::terminal::can_input(&rt.state),
+            "A reconnect should retain the last screen without exposing a live terminal"
         );
         let error = match &rt.state.snapshot.connection {
             Connection::Offline(error) => error.clone(),
@@ -3843,7 +3981,31 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
             "Offline editing yielded {:?}",
             active_composer_text(&rt.state)
         );
+        // The command socket can recover first. Never let this gap look
+        // like a fresh, empty terminal or accept input against stale output.
+        let gate = root.join("hold-resumed-screen");
+        std::fs::write(&gate, b"hold")?;
         std::fs::write(&fault, mode)?;
+        wait_through_reconnect(rt, |s| {
+            matches!(s.snapshot.connection, Connection::Online(_))
+        })?;
+        screenshot(rt, &dir.join("rex-resuming-screen.png"))?;
+        ensure!(
+            rt.presented("terminal-last-screen").is_some()
+                && !crate::terminal::can_input(&rt.state),
+            "Keep the previous screen read only until its replacement arrives"
+        );
+        let tree = rt.accessibility_json();
+        ensure!(
+            !rt.elements().iter().any(|node| !node.exiting && node.text.as_deref() == Some("Opening terminal")),
+            "A restoring terminal should only present one status"
+        );
+        let send = accessibility_node(&tree, "compact-terminal-send").context("Resuming Send")?;
+        ensure!(
+            send["states"].as_array().is_some_and(|states| states.contains(&serde_json::json!("disabled"))),
+            "Send became available before the first live frame"
+        );
+        std::fs::remove_file(gate)?;
     }
     wait_through_reconnect(rt, |s| {
         s.snapshot.connection_epoch > prior_epoch
@@ -3910,6 +4072,10 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
                 frame.target == current && frame.contents().contains("INPUT_WHILE_SPACES_LOAD")
             })
     })?;
+    ensure!(
+        rt.presented("terminal-last-screen").is_none(),
+        "A fresh terminal should replace its offline screen"
+    );
     std::fs::remove_file(fault)?;
     wait(rt, |s| {
         s.snapshot.sessions.len() == 2 && s.snapshot.selected.as_ref() == Some(&current)
@@ -4003,6 +4169,11 @@ fn prove_terminal_resize_retry(rt: &mut Runtime<State>, dir: &Path) -> Result<()
                 .is_some_and(|text| text.starts_with("Action was not sent"))),
         "The rejected key should leave the accepted count alone and show the failure"
     );
+    let worker = rt.state.worker.as_ref().context("Missing worker")?;
+    let server = worker.active_server();
+    ensure!(rt.state.notice.contains("queue is full"));
+    ensure!(worker.last_queue_full(&server).map(|(_, n)| n) == Some(1));
+    ensure!(worker.last_drop(&server).is_none(), "Local queue pressure was counted as a disconnect");
     screenshot(rt, &dir.join("terminal-queue-full.png"))?;
     ensure!(
         rt.presented("terminal")
@@ -4396,10 +4567,49 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
             .and_then(|node| node["name"].as_str())
             .is_some_and(|name| name.contains("Retry"))
     };
+    let check_retry = |rt: &mut Runtime<State>, name: &str| -> Result<()> {
+        tap(rt, "compact-terminal-send")?;
+        visible_controls(rt, &["retry-keep", "retry-clear", "retry-send"])?;
+        ensure!(!crate::terminal::composer::sending(&rt.state, false, &target));
+        screenshot(rt, &dir.join(format!("{name}-confirm.png")))?;
+        android_back(rt);
+        ensure!(shows_retry(rt) && active_composer_text(&rt.state) == unconfirmed);
+        Ok(())
+    };
     if reopened {
         ensure!(active_composer_text(&rt.state) == unconfirmed && shows_retry(rt),
             "The restored composer should identify the exact unconfirmed send");
         visible_controls(rt, &["compact-send-unconfirmed"])?;
+        if let Ok(action) = std::env::var("COLLIE_TEST_RESOLVE_SEND") {
+            tap(rt, "compact-terminal-send")?;
+            visible_controls(rt, &["retry-keep", "retry-clear", "retry-send"])?;
+            // A control socket can still be online while the preview is stale.
+            // Retrying an uncertain command requires a live view of its target.
+            let frame = rt.state.snapshot.frame.clone().context("Active terminal")?;
+            rt.update(|s, _| { s.snapshot.frame = None; });
+            // Render the simulated gap without polling the live server for
+            // the next frame before the assertion.
+            rt.frame(1.0 / 60.0);
+            ensure!(rt.accessibility_json().to_string().contains("terminal or draft changed"),
+                "An unconfirmed paste could be retried without seeing the terminal");
+            rt.update(|s, _| { s.snapshot.frame = Some(frame); });
+            step(rt);
+            // A replacement connection must invalidate the open confirmation.
+            let epoch = rt.state.snapshot.connection_epoch;
+            rt.update(|s, _| { s.send(crate::Command::Reconnect); });
+            wait_through_reconnect(rt, |s| {
+                s.snapshot.connection_epoch != epoch && s.snapshot.catalog_loaded
+                    && s.snapshot.frame.as_ref().is_some_and(|frame| frame.target == target)
+            }).context("Reconnect while confirming the draft")?;
+            ensure!(rt.accessibility_json().to_string().contains("terminal or draft changed"));
+            tap(rt, "retry-keep")?;
+            ensure!(active_composer_text(&rt.state) == unconfirmed && shows_retry(rt));
+            tap(rt, "compact-terminal-send")?;
+            tap(rt, &action)?;
+            wait(rt, |s| active_composer_text(s).is_empty())?;
+            ensure!(!shows_retry(rt) && rt.find("retry-dialog").is_none());
+            return Ok(());
+        }
         rt.set_viewport((760.0, 720.0), 1.0);
         rt.set_keyboard_inset(540.0);
         step(rt);
@@ -4413,11 +4623,13 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
                 "{key} must stay within the display area above the keyboard: {bounds:?}");
         }
         screenshot(rt, &dir.join("phone-composer-reopened-short-keyboard.png"))?;
+        check_retry(rt, "phone-composer-reopened-short-keyboard")?;
         rt.set_keyboard_inset(0.0);
         laptop_scale(rt, true);
         rt.set_viewport((256.0, 360.0), 1.0);
         rt.set_keyboard_inset(180.0);
         screenshot(rt, &dir.join("phone-composer-retry-folded-125.png"))?;
+        check_retry(rt, "phone-composer-retry-folded-125")?;
         visible_controls(rt, &controls)?;
         let output = rt.presented("terminal-viewport").context("Terminal output before Retry")?.0;
         ensure!(
@@ -4582,6 +4794,7 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
     ensure!(shows_retry(rt), "The phone retained the text but did not identify an unconfirmed send");
     visible_controls(rt, &["compact-send-unconfirmed"])?;
     screenshot(rt, &dir.join("phone-composer-unconfirmed.png"))?;
+    check_retry(rt, "phone-composer-unconfirmed")?;
     wait_through_reconnect(rt, |s| s.snapshot.sessions.len() == 2)
         .context("Rex should list both terminals after it drops the composer receipt")?;
     let other = rt.state.snapshot.sessions.iter()
@@ -11083,6 +11296,14 @@ fn prove_command_palette(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     let next_result = search_highlight(rt, "palette-query", "palette-results")?;
     ensure!(first_result.is_some() && next_result.is_some() && first_result != next_result);
+    rt.key(Key::PageDown.into());
+    step(rt);
+    let page = search_highlight(rt, "palette-query", "palette-results")?;
+    ensure!(page.is_some() && page != first_result && page != next_result,
+        "Command palette did not page through commands");
+    rt.key(Key::PageUp.into());
+    step(rt);
+    ensure!(search_highlight(rt, "palette-query", "palette-results")? == next_result);
     if !rt.state.hq_expected() {
         ensure!(
             rt.find("palette-command/new-agent").is_none(),
@@ -11146,7 +11367,8 @@ fn prove_command_palette(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     ensure!(
         focus(rt, "palette-command/find"),
-        "Tab did not reach the selected palette result"
+        "Tab did not reach the selected palette result, focused {:?}",
+        rt.elements().iter().find(|node| node.focused).and_then(|node| node.key.clone())
     );
     rt.key(Key::Enter.into());
     step(rt);
@@ -14934,18 +15156,24 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
         rt.set_viewport((412.0, 800.0), 1.0);
         step(rt);
         tap(rt, "terminal")?;
-        tap_terminal_action(rt, "terminal-attach-file")?;
+        let image = filename.ends_with(".png");
+        ensure!(rt.state.hq_worker.is_none(), "Test the Rex-only attachment path");
+        let action = if image { "terminal-attach-image" } else { "terminal-attach-file" };
+        tap_terminal_action(rt, action)?;
         ensure!(rt.file_dialog().is_some(), "Attach file should open the document picker");
         rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_bytes(
             filename, std::fs::read(&fixture)?,
         )))?;
         wait(rt, |s| {
-            s.snapshot.frame.as_ref().is_some_and(|frame| frame.contents().contains("recording.mp4"))
+            let suffix = if image { "screenshot.png" } else { "recording.mp4" };
+            s.snapshot.frame.as_ref().is_some_and(|frame| {
+                frame.contents().replace('\n', "").contains(suffix)
+            })
         }).context("Rex should paste the uploaded file path")?;
         ensure!(!receipt.exists(), "Attaching a file must leave Enter to the user");
         rt.key(Key::Enter.into());
         wait(rt, |_| receipt.exists())?;
-        println!("PASS folded Command attaches a video and pastes its path without submitting");
+        println!("PASS folded Command attaches {filename} and pastes its path without submitting");
         return Ok(());
     }
     if mode == "touch-history-flick" {
@@ -17908,7 +18136,9 @@ fn prove_visible_archive_finder(rt: &mut Runtime<State>, dir: &Path, fixture: &s
             for _ in 0..12 {
                 let start = Instant::now();
                 hits =
-                    crate::command_ui::finder::rank_archive(&rt.state.archive, query, &words).len();
+                    crate::command_ui::finder::rank_archive(
+                        &rt.state.archive, query, &words, &crate::servers::search_names(&rt.state),
+                    ).len();
                 samples.push(start.elapsed());
             }
             println!(
@@ -18157,14 +18387,43 @@ fn prove_archive_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Re
         rt.find(&key).is_none(),
         "The last archive row was already mounted"
     );
+    let archive_choice = |rt: &Runtime<State>| -> Result<String> {
+        let tree = rt.accessibility_json();
+        ensure!(focused(rt, "archive-search"), "Archive search lost focus");
+        accessibility_node(&tree, "archive-search")
+            .and_then(|node| node["activeDescendant"].as_str())
+            .map(str::to_owned)
+            .context("Archive has no current choice")
+    };
+    let first = archive_choice(rt)?;
+    rt.key(Key::Down.into());
+    step(rt);
+    let second = archive_choice(rt)?;
+    ensure!(second != first);
+    rt.key(Key::Up.into());
+    step(rt);
+    rt.key(Key::PageDown.into());
+    step(rt);
+    let page = archive_choice(rt)?;
+    ensure!(page != first && page != second && rt.find(&page).is_some(),
+        "Page Down must reveal a new page of archived conversations");
+    rt.key(Key::PageUp.into());
+    step(rt);
+    ensure!(archive_choice(rt)? == first, "Page Up skipped the first conversation");
     if count > 84 {
         rt.paste(format!(" {}", count - 1));
         step(rt);
     } else {
-        for _ in 1..count {
-            rt.key(Key::Down.into());
+        for _ in 0..count / 2 {
+            if archive_choice(rt)? == key {
+                break;
+            }
+            rt.key(Key::PageDown.into());
             step(rt);
         }
+        rt.key(Key::PageDown.into());
+        step(rt);
+        ensure!(archive_choice(rt)? == key, "Page Down must stop on the final conversation");
     }
     let (_, y) = rt
         .find(&key)
@@ -18211,6 +18470,14 @@ fn prove_finder_scale(rt: &mut Runtime<State>, dir: &Path, last: &str, count: us
         "Finder mounted {mounted} rows for {count} matching archives"
     );
     let key = format!("finder-archived/{last}");
+    let start = search_highlight(rt, "finder-input", "finder-results")?;
+    rt.key(Key::PageDown.into());
+    step(rt);
+    let page = search_highlight(rt, "finder-input", "finder-results")?;
+    ensure!(page.is_some() && page != start, "Finder did not page through matching tasks");
+    rt.key(Key::PageUp.into());
+    step(rt);
+    ensure!(search_highlight(rt, "finder-input", "finder-results")? == start);
     rt.key(Key::Up.into());
     for _ in 0..8 {
         step(rt);

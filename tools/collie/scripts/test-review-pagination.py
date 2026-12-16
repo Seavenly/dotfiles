@@ -2,8 +2,11 @@
 """Verify Review reads more than one GitHub search page with local provider fixtures."""
 
 from pathlib import Path
+import sqlite3
 import tempfile
+from unittest.mock import patch
 
+import hq_activity
 import hq_review as review
 
 REPO = "sample/repository"
@@ -55,7 +58,7 @@ def capped_requests():
         cache = Path(directory) / "review-feed.json"
         review.save_feed_cache(cache, SETTINGS.feed_key(), 1, 1, {REPO: rows}, warnings, {REPO: coverage})
         restored = review.load_feed_cache(cache, SETTINGS)
-        assert restored[2] == {REPO: rows} and restored[4] == {REPO: coverage}
+        assert restored.by_repo == {REPO: rows} and restored.search_limits == {REPO: coverage}
     caught_up, _, _, coverage = review.github_rows(github_list_run([listing(1)], []),
                                                     REPO, LOGIN, SETTINGS, rows, {})
     assert [row["number"] for row in caught_up] == [1] and not coverage
@@ -89,7 +92,36 @@ def activity_pages():
     print("PASS activity follows the next cursor and discloses a malformed continuation")
 
 
+def prompt_links():
+    with tempfile.TemporaryDirectory() as directory, patch.object(review, "config", return_value=SETTINGS):
+        root = Path(directory)
+        cache = root / "review-feed.json"
+        db = sqlite3.connect(":memory:")
+        db.row_factory = sqlite3.Row
+        try:
+            db.execute("CREATE TABLE active_waits (pr TEXT)")
+            updated = "2026-11-21T12:00:00Z"
+            first = {"key": f"{REPO}#7", "number": 7, "updated": updated}
+            second = dict(first, key="sample/other#7")
+            review.save_feed_cache(cache, SETTINGS.feed_key(), 1, 1, {REPO: [first]}, [], {})
+            assert hq_activity.known_review(db, root, 7) == first["key"]
+            db.execute("INSERT INTO active_waits VALUES (?)", (second["key"],))
+            assert hq_activity.known_review(db, root, 7) is None
+            db.execute("DELETE FROM active_waits")
+            linked = {second["key"]: second}
+            review.save_feed_cache(cache, SETTINGS.feed_key(), 2, 2, {REPO: [first]}, [], {}, linked)
+            assert hq_activity.known_review(db, root, 7) is None, "Linked and listed pulls disagree"
+            review.save_feed_cache(cache, SETTINGS.feed_key(), 3, 3, {}, [], {}, linked)
+            assert hq_activity.known_review(db, root, 7) == second["key"]
+            cache.write_text("{")
+            assert hq_activity.known_review(db, root, 7) is None
+        finally:
+            db.close()
+    print("PASS prompt links require one PR across listed pulls, linked pulls and active waits")
+
+
 if __name__ == "__main__":
     direct_requests()
     capped_requests()
     activity_pages()
+    prompt_links()

@@ -2596,10 +2596,22 @@ fn prove_prompt_pr_links(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         );
         let check_details = agent.provider == collie::hq::Provider::Claude;
         screenshot(rt, &dir.join(proof))?;
+        let trailing = ["task-questions", "task-pulls", "task-review"]
+            .iter()
+            .filter_map(|prefix| {
+                let key = format!("{prefix}/{}", task.target.block);
+                elements.iter().find(|node| node.key.as_deref() == Some(&key))
+            })
+            .map(|node| node.rect[0])
+            .reduce(f32::min)
+            .context("Expected a trailing action on the linked task")?;
+        let gap = trailing - (title_node.rect[0] + title_node.visible[2]);
         ensure!(
             title_node.text.as_deref() == Some(title.as_str())
-                && (title_node.rect[0] + title_node.visible[2] - number.rect[0]).abs() <= 6.0,
-            "The task title {title:?} should use the available width up to its shortcut number"
+                && number.rect[0] + number.rect[2] <= title_node.rect[0]
+                && title_node.visible[2] > 0.
+                && (0.0..=6.0).contains(&gap),
+            "Expected shortcut, task title {title:?} and actions on one row, gap={gap}"
         );
         if rt
             .state
@@ -2614,7 +2626,7 @@ fn prove_prompt_pr_links(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 .find(|node| node.key.as_deref() == Some(&cue_key))
                 .context("Question cue")?;
             ensure!(
-                cue.rect[1] >= title_node.rect[1] + title_node.rect[3] - 0.5
+                (cue.rect[1] + cue.rect[3] / 2. - title_node.rect[1] - title_node.rect[3] / 2.).abs() <= 1.
                     && cue.visible[2] + 0.5 >= cue.rect[2],
                 "The question action should be fully visible beside task metadata"
             );
@@ -2632,24 +2644,23 @@ fn prove_prompt_pr_links(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         );
         tap(rt, "attention-current")?;
         let task_details = rt.elements();
-        let inspector_title = task_details
+        let header = task_details
             .iter()
-            .find(|node| node.key.as_deref() == Some("inspector-active-title"));
+            .find(|node| node.key.as_deref() == Some("terminal-task-title"))
+            .context("Task title in the terminal header")?;
         screenshot(
             rt,
             &dir.join(format!(
-                "command-inspector-title-{}.png",
+                "command-task-details-{}.png",
                 task.pr.replace(['/', '#'], "-")
             )),
         )?;
         ensure!(
-            inspector_title.is_some_and(|node| {
-                node.text.as_deref() == Some(title.as_str())
-                    && node.visible[2] >= 220.0
-                    && node.visible[3] >= node.rect[3] - 1.0
-            }),
-            "This task should start with its full title visible in the inspector: {:?}",
-            inspector_title.map(|node| (&node.text, node.visible, node.rect)),
+            header.text.as_deref() == Some(title.as_str())
+                && header.visible[2] >= header.rect[2] - 1.
+                && header.visible[3] >= header.rect[3] - 1.
+                && rt.find("inspector-active-title").is_none(),
+            "The selected task title should stay visible in the terminal header without repeating in Details"
         );
         tap(rt, "attention-all")?;
         if let Some(attention) = elements.iter().find(|node| {
@@ -2931,12 +2942,9 @@ fn prove_calm_overview(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 .as_ref()
                 .is_some_and(|result| result.is_ok())
     })?;
-    ensure!(
-        rt.find("review-overview-summary").is_some()
-            && rt.find("review-discussion-columns").is_some()
-            && rt.find("review-team-group/sample/alpha").is_some(),
-        "The wide overview should show grouped requests and side-by-side discussion",
-    );
+    for key in ["review-overview-summary", "review-overview-discussion", "review-team-group/sample/alpha"] {
+        ensure!(rt.find(key).is_some(), "Missing wide Review element {key}");
+    }
     let discussion_actions = rt.elements();
     ensure!(
         discussion_actions.iter().any(|element| {
@@ -2966,15 +2974,18 @@ fn prove_calm_overview(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         }),
         "The conversation's GitHub icon should have an accessible action label"
     );
-    let threads = rt
-        .find("review-thread-list")
-        .context("The thread list is missing")?;
-    let notes = rt
-        .find("review-conversation-list")
-        .context("The conversation is missing")?;
+    let discussion_bounds = |rt: &Runtime<State>| -> Result<_> {
+        let elements = rt.elements();
+        let bounds = |key: &str| {
+            elements.iter().find(|node| node.key.as_deref() == Some(key))
+                .map(|node| node.rect).with_context(|| format!("Missing {key}"))
+        };
+        Ok((bounds("review-thread-list")?, bounds("review-conversation-list")?))
+    };
+    let (threads, notes) = discussion_bounds(rt)?;
     ensure!(
-        threads.0 < notes.0,
-        "Review threads should lead the conversation"
+        threads[0] + threads[2] <= notes[0] && (threads[1] - notes[1]).abs() <= 1.0,
+        "Wide Review should show threads and conversation side by side"
     );
     let discussion = rt
         .state
@@ -3069,11 +3080,32 @@ fn prove_calm_overview(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     check_actions(rt)?;
     screenshot(rt, &dir.join("review-overview-wide.png"))?;
 
+    rt.set_touch_controls(true);
+    for width in [1260., 390., 280.] {
+        rt.set_viewport((width, 820.), 1.);
+        step(rt);
+        if rt.find("review-overview").is_none() {
+            tap(rt, "compact-review-detail")?;
+        }
+        screenshot(rt, &dir.join(format!("review-overview-touch-{width}.png")))?;
+        let elements = rt.elements();
+        for key in ["review-start-agent", "review-more-threads", "review-more-conversation",
+                    "review-thread/new-thread", "review-thread-browser/dense-9"] {
+            let rect = elements.iter().find(|el| el.key.as_deref() == Some(key))
+                .with_context(|| format!("Missing {key} at {width}"))?.rect;
+            ensure!(rect[2] >= 43.5 && rect[3] >= 43.5
+                && rect[0] >= -0.5 && rect[0] + rect[2] <= width + 0.5,
+                "Review touch control {key} at {width} has bounds {rect:?}");
+        }
+    }
+    rt.set_touch_controls(false);
+
     rt.set_viewport((900.0, 700.0), 1.0);
     step(rt);
     wait(rt, |s| !s.review.overview_columns)?;
+    let (threads, notes) = discussion_bounds(rt)?;
     ensure!(
-        rt.find("review-discussion-stacked").is_some()
+        threads[1] + threads[3] <= notes[1] && (threads[0] - notes[0]).abs() <= 1.0
             && rt.find("review-thread/new-thread").is_some(),
         "The narrow overview keeps patch links while stacking the discussion",
     );
@@ -4275,6 +4307,8 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.key(Key::Text("r".into()).into());
     step(rt);
     let resumed = format!("{}_REVIEW_RESUME", fixture.provider.to_ascii_uppercase());
+    let started = rt.state.pending_resume.is_some();
+    let first_focus = rt.elements().into_iter().find(|node| node.focused).and_then(|node| node.key);
     wait(rt, |s| {
         s.review_agent_route().is_some_and(|route| {
             route.target != fixture.relocated
@@ -4285,7 +4319,7 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     }).with_context(|| {
         let s = &rt.state;
         format!(
-            "The resumed draft did not reconnect: pending={}, archived={:?}, route={:?}, feedback={:?}",
+            "The resumed draft did not reconnect: started={started}, focus={first_focus:?}, pending={}, archived={:?}, route={:?}, feedback={:?}",
             s.pending_resume.is_some(),
             s.tracked_agent(&owner).map(|agent| (agent.archived_at.is_some(), &agent.target)),
             s.review_agent_route(),
@@ -7047,6 +7081,12 @@ fn prove_review_cursor(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "A key accepted by Claude should reveal its cursor immediately"
     );
     advance(rt, 0.38);
+    // Finish the first patch before holding the next one. The second
+    // answer must arrive while focus belongs to the agent scrollbar.
+    wait(rt, |s| !s.review.pending && matches!(s.review.detail, Detail::Diff(_)))?;
+    let root = std::path::PathBuf::from(std::env::var("REVIEW_FIXTURE")?);
+    let gate = root.join("hold-patch-refresh");
+    std::fs::write(&gate, b"")?;
     tap(rt, MINE)?;
     tap_review_tool(rt, "review-native")?;
     wait(rt, |s| blinking(s, "CODEX_REVIEW_AGENT"))?;
@@ -7074,6 +7114,13 @@ fn prove_review_cursor(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.update(|_, tx| tx.focus_when_shown(&scrollbar, true));
     step(rt);
     ensure!(crate::proof::focused(rt, &scrollbar));
+    wait(rt, |s| s.review.pending && root.join("patch-refresh-started").exists())?;
+    std::fs::remove_file(gate)?;
+    wait(rt, |s| !s.review.pending && matches!(s.review.detail, Detail::Diff(_)))?;
+    ensure!(
+        crate::proof::focused(rt, &scrollbar),
+        "The first patch took the Review terminal scrollbar's focus"
+    );
     rt.key(Key::Home.into());
     let history = |s: &State| {
         s.snapshot
@@ -12196,9 +12243,17 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
                     })
             })
         };
-        has("fn", crate::theme::LINK)
-            && has("// A long normal line", crate::theme::PROSE)
-            && has("42", crate::theme::WORKING)
+        // Reuse the loaded patch to catch cached colors from a previous
+        // theme. No new syntax request or file switch should be necessary.
+        let original = crate::theme::active();
+        let matches = crate::theme::Theme::ALL.into_iter().all(|theme| {
+            crate::theme::install(theme);
+            has("fn", crate::theme::SYNTAX_KEYWORD)
+                && has("// A long normal line", crate::theme::SYNTAX_COMMENT)
+                && has("42", crate::theme::SYNTAX_LITERAL)
+        });
+        crate::theme::install(original);
+        matches
     })
     .context("Syntax colors for a Rust keyword, comment, and changed literal")?;
     screenshot(rt, &dir.join("review-syntax-colors.png"))?;
@@ -13135,7 +13190,7 @@ fn prove_link_editor(rt: &mut Runtime<State>) -> Result<()> {
     // Linking lives in the pull request view, which the Activity footer's PR link opens.
     tap(rt, "activity-task-prs")?;
     ensure!(
-        rt.state.command.inspecting_pulls(),
+        rt.state.inspecting_pulls(),
         "The Activity footer's PR link should open the pull request view"
     );
     tap(rt, "terminal-link-pr")?;
@@ -14223,7 +14278,7 @@ fn prove_queue_hints(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     ensure!(caption(rt, "Open PR") && !caption(rt, "First match") && !caption(rt, "tuicr"));
     rt.key(Key::Enter.into());
-    wait(rt, |s| s.review.selection_key() == Some("sample/alpha#2"))?;
+    wait(rt, |s| s.review.selection_key() == Some("sample/alpha#2") && !s.review.pending)?;
     println!("PASS Review queue hints follow filter, search, URL and exact row keyboard actions");
     let open_palette = |rt: &mut Runtime<State>| {
         rt.key(crate::proof::palette_chord());
@@ -14232,7 +14287,11 @@ fn prove_queue_hints(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         step(rt);
     };
     open_palette(rt);
-    ensure!(rt.find("palette-command/review-native").is_some());
+    screenshot(rt, &dir.join("queue-url-palette.png"))?;
+    ensure!(rt.find("palette-command/review-native").is_some(),
+        "Missing Native diff after URL, pending={}, overview={}, available={}, focus={:?}",
+        rt.state.review.pending, matches!(rt.state.review.detail, Detail::Overview),
+        rt.state.review.has_native_patch(), rt.elements().into_iter().find(|node| node.focused).and_then(|node| node.key));
     rt.update(|s, _| s.select_review(super::Selection::Pull("sample/alpha#1".into())));
     step(rt);
     ensure!(
@@ -14710,7 +14769,7 @@ pub(crate) fn my_pr_feedback(rt: &mut Runtime<State>, dir: &Path) -> Result<()> 
             .pulls
             .iter()
             .any(|pull| pull.key == pr && pull.unanswered == Some(2))
-    })?;
+    }).context("Waiting for unanswered count")?;
     select_scope(rt, "review-filter/mine")?;
     tap(rt, MINE)?;
     ensure!(
@@ -14718,7 +14777,12 @@ pub(crate) fn my_pr_feedback(rt: &mut Runtime<State>, dir: &Path) -> Result<()> 
         "The PR must have no linked agent"
     );
     rt.key(Key::Enter.into());
-    step(rt);
+    // Return first checks HQ for a live authoring agent, even on an
+    // unlinked PR. Wait for that round trip before checking the draft.
+    wait(rt, |s| s.launch.open).with_context(|| format!(
+        "Feedback draft did not open after author lookup. Focused row={}, status={:?}",
+        crate::proof::focused(rt, MINE), rt.state.review.message
+    ))?;
     ensure!(
         rt.state.launch.open
             && rt.state.launch.review.as_deref() == Some(pr)
@@ -14733,18 +14797,18 @@ pub(crate) fn my_pr_feedback(rt: &mut Runtime<State>, dir: &Path) -> Result<()> 
         s.review
             .selected_pull()
             .is_some_and(|pull| pull.unanswered == Some(0))
-    })?;
+    }).context("Waiting for seen status")?;
     rt.key(Key::Enter.into());
     wait(rt, |s| {
         !s.launch.open && matches!(s.review.detail, Detail::Diff(_))
-    })?;
+    }).context("Waiting for native diff after marking feedback seen")?;
     tap_review_tool(rt, "review-close-detail")?;
     tap_review_tool(rt, "review-restore-feedback")?;
     wait(rt, |s| {
         s.review
             .selected_pull()
             .is_some_and(|pull| pull.unanswered == Some(2))
-    })?;
+    }).context("Waiting for restored unanswered count")?;
     tap(rt, "review-feedback-agent")?;
     ensure!(
         rt.state.launch.cwd.text.is_empty()
@@ -14758,7 +14822,7 @@ pub(crate) fn my_pr_feedback(rt: &mut Runtime<State>, dir: &Path) -> Result<()> 
         s.review.selection_key() == Some(pr)
             && preview_contains(&s.snapshot.review.agent, "CLAUDE_REVIEW_LAUNCH")
             && s.review_agent_route().is_some()
-    })?;
+    }).context("Waiting for Claude review draft")?;
     ensure!(
         rt.state.snapshot.selected == command,
         "Starting a feedback draft changed Command"
