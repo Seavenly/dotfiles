@@ -258,6 +258,8 @@ pub struct EngineeringPage {
     pub caption: String,
     pub theme: String,
     pub intro: String,
+    #[serde(default)]
+    pub collie_checkout: String,
     pub stories: Vec<Story>,
     pub older: u64,
     pub newer: u64,
@@ -271,6 +273,18 @@ pub struct Story {
     pub summary: String,
     pub detail: String,
     pub idea: String,
+    #[serde(default)]
+    pub pick: String,
+    #[serde(default)]
+    pub area: String,
+    #[serde(default)]
+    pub benefit: String,
+    #[serde(default)]
+    pub check: String,
+    #[serde(default)]
+    pub related_author: String,
+    #[serde(default)]
+    pub related_url: String,
     pub author: String,
     pub published: String,
     pub medium: String,

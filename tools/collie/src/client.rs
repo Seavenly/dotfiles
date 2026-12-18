@@ -2,6 +2,7 @@
 mod android_connection;
 mod archive_resume_ui;
 mod archive_retention_ui;
+mod rex_ui;
 mod bundle;
 mod command_ui;
 mod connection_ui;
@@ -99,6 +100,8 @@ pub struct State {
     pending_closes: Vec<PendingClose>,
     native_terminal_open: Option<PendingNativeOpen>,
     task_cleanup: Option<task_cleanup_ui::Dialog>,
+    rex_cache: Option<rex_ui::Cache>,
+    rex_details: Option<rex_ui::Dialog>,
     archive_retention: Option<archive_retention_ui::Dialog>,
     usage: Option<usage_ui::Dialog>,
     archive_undo: Option<notifications::ArchiveUndo>,
@@ -1683,6 +1686,8 @@ fn init() -> State {
         native_terminal_open: None,
         task_cleanup: None,
         archive_retention: None,
+        rex_cache: None,
+        rex_details: None,
         usage: None,
         archive_undo: None,
         close_focus: None,
@@ -2211,6 +2216,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= s.poll_archive_resume(tx);
     changed |= notifications::poll_archive(s, tx);
     changed |= task_cleanup_ui::poll(s, tx);
+    changed |= rex_ui::poll(s, tx);
     changed |= archive_retention_ui::poll(s, tx);
     changed |= usage_ui::poll(s, tx);
     #[cfg(collie_webview)]

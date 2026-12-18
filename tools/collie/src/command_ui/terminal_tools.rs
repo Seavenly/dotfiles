@@ -340,6 +340,10 @@ pub(crate) fn popover(s: &State, touch: bool, folded: bool) -> Option<El> {
                 .help("New terminal in this space")
             }));
         let menu = menu.children(folded.then(|| report_action(s, target, height)).flatten());
+        let menu = menu.child(menu_item("rex-details", "Terminal details…", false, |s, tx| {
+            reset(s);
+            crate::rex_ui::open(s, tx);
+        }).h(height));
         let menu = menu.children(crate::terminal::selection::touch_actions(s).into_iter().flatten());
         let menu = menu.child(
             menu_item("terminal-attach-file", "Attach file…", false, |s, tx| {

@@ -186,6 +186,22 @@ impl Control {
 
     pub(crate) async fn connect_endpoint(endpoint: &Endpoint, max_revision: u64) -> Result<Self> {
         tokio::time::timeout(Duration::from_secs(10), async {
+            let mut client = Self::handshake(endpoint, max_revision).await?;
+            let version = client.call("server.version", json!({})).await?;
+            client.version = version["rex_version"]
+                .as_str()
+                .context("Missing Rex version")?
+                .to_owned();
+            Ok(client)
+        })
+        .await
+        .context("Rex connection timed out")?
+    }
+
+    // Reader sockets use the negotiated revision. Only the primary connection
+    // needs to fetch the human-readable server version for Connection details.
+    pub(crate) async fn handshake(endpoint: &Endpoint, max_revision: u64) -> Result<Self> {
+        tokio::time::timeout(Duration::from_secs(10), async {
             let socket = connect_socket(endpoint, "/api/control", "rex.control.v1").await?;
             let mut client = Self { socket, next_id: 0, events: EventStream::default(), failure: None, version: String::new(), api_revision: 0, client_id: String::new() };
             client.socket.send(Message::text(json!({
@@ -200,8 +216,6 @@ impl Control {
             );
             client.api_revision = revision;
             client.client_id = welcome["client"]["id"].as_str().context("Missing Rex client identity")?.to_owned();
-            let version = client.call("server.version", json!({})).await?;
-            client.version = version["rex_version"].as_str().context("Missing Rex version")?.to_owned();
             Ok(client)
         }).await.context("Rex connection timed out")?
     }

@@ -460,3 +460,19 @@ from gesture, background and timing claims.
   connections in either interval. On a separate lifecycle check, Android
   reported the launcher resumed and then Collie resumed. The relay stayed
   connected. This test does not estimate cellular or battery savings.
+
+## Rex terminal details and previews
+
+- Run `cargo test --locked --lib` and `cargo test --locked --lib -- --ignored --test-threads=2` on a Linux host with Rex. The disposable server test verifies the size owner, empty recovery state, consent, exact file bytes, conditional reuse, changed size and missing file.
+- Run `python3 scripts/test-rex-preview.py` with OpenSSH server tools and Rex available. It creates temporary host and client keys, starts an isolated SSH daemon on loopback and serves a sample file in a disposable Rex session. The desktop OpenSSH and Android russh transports forward the same port simultaneously. The test checks the body, then stops one listener at a time and checks each port is released.
+- Run `python3 scripts/test-terminal-exit.py target/debug/collie --menu`. Inspect the compact details, file confirmation and text preview captures. The sample includes literal script markup.
+- Run `python3 scripts/test-hq-sessions.py`. Both providers must distinguish a missing transcript, an unrelated conversation in the expected filename and a matching transcript. Restart and archive tests use disposable conversations.
+- Build `rex-latency` with `cargo build --locked --no-default-features --bin rex-latency`. Run `python3 scripts/test-rex-catalog.py target/debug/rex-latency --typing --delay 22 --typing-limit 350` against the baseline and changed worker. With 48 sessions, 56 blocks and four runs each, median saved-terminal readiness moved from 382 to 273 ms and median recovery from 830 to 723 ms. Worst recovery moved from 832 to 737 ms. The idle catalog exchange stayed at 4,500 bytes before SSH. The proxy adds 22 ms in each direction. These timings measure the worker and exclude phone rendering and physical network variation.
+
+### Android server setup
+
+- Run `python3 scripts/test-collie-setup.py` for the standalone helper’s host discovery, private HQ opt-in and invalid settings. Fixtures use a disposable host key, local Unix socket and fake NetBird and Rex command output.
+- The gallery’s `COLLIE_SERVER_UI_PROOF` exercises Add server with a rejecting clipboard and a successful retry, checks that stale callbacks leave a new draft alone, and verifies valid and invalid setup pastes. The memory clipboard simulates write failures. It cannot validate the Android clipboard service.
+- On a phone, copy the public key, switch to a trusted text editor and verify the complete public line. Return to the open form, paste a trusted non-secret setup code, verify the fields, then cancel and check the registry stayed unchanged. Repeat with Save on a disposable server. Confirm that the original session remains usable.
+- Run `python3 scripts/test-rex-launch.py --android-preflight` to check automatic HQ against the isolated OpenSSH fixture. Its forced command only reads a fake token under the test directory. Test wrong SSH pin, missing Rex socket, malformed, oversized and rejected credentials, manual credentials and terminal-only access. The UI proof switches from automatic to manual and back, preserving the draft.
+- Run `python3 scripts/test-collie-setup.py` to check the helper’s authenticated loopback probe, refusal to replace an unexpected listener, explicit install behavior and Linux file installation with a stub systemd user manager.

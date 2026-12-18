@@ -386,12 +386,24 @@ def prove_android_preflight(root, stack, rex_socket, token, hq_port):
     def fingerprint(name):
         return subprocess.check_output(["ssh-keygen", "-lf", identity / name], text=True).split()[1]
 
+    # Isolate the remote home. Never let a test read the account's actual HQ token.
+    credential = identity / ".local/state/collie-hq/token"
+    credential.parent.mkdir(parents=True)
+    credential.write_text(token.read_text() + "\n")
+    gate = identity / "read-hq"
+    gate.write_text("""#!/bin/sh
+[ "$SSH_ORIGINAL_COMMAND" = 'cat "$HOME/.local/state/collie-hq/token"' ] || exit 1
+HOME=$(dirname "$0")
+cat "$HOME/.local/state/collie-hq/token"
+""")
+    gate.chmod(0o700)
+    (identity / "authorized").write_text(f'command="{gate}" ' + (identity / "client.pub").read_text())
     profile = identity / "profile.json"
     profile.write_text(json.dumps(dict(
         host="127.0.0.1", user=getpass.getuser(), port=port, socket=str(rex_socket),
         fingerprint=fingerprint("host.pub"), hq=dict(port=hq_port, token=token.read_text()),
     )))
-    env = dict(os.environ, COLLIE_PHONE_PROFILE=str(profile),
+    env = dict(os.environ, COLLIE_PHONE_PROFILE=str(profile), COLLIE_TEST_HQ_CREDENTIAL=str(credential),
                COLLIE_SSH_PROOF_KEY=str(identity / "client"),
                COLLIE_SSH_PROOF_WRONG_PIN=fingerprint("client.pub"))
     subprocess.run(["cargo", "test", "--locked", "--lib", "--features", "android-client",

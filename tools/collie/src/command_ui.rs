@@ -1212,7 +1212,11 @@ impl<'a> Catalog<'a> {
                     let reason = if activity == "error" {
                         "Error reported"
                     } else {
-                        "Input requested"
+                        block
+                            .statuses
+                            .iter()
+                            .find(|status| status.state == "blocked" && !resolved(status, agent))
+                            .map_or("Input requested", |status| waiting_label(&status.kind))
                     };
                     (Some(Group::NeedsYou), reason)
                 } else if agent.is_some_and(|agent| agent.starting) || pending_review.is_some() {
@@ -1532,7 +1536,14 @@ fn background_work<'a>(block: &'a Block, agent: Option<&hq::Agent>) -> Option<Ba
             .iter()
             .any(|status| status.msg.to_ascii_lowercase().contains(word))
     };
-    if says("agent") || (tasks.is_empty() && !says("shell")) {
+    // Prefer explicit kinds. Legacy reporters only supplied a message.
+    let kind = working.iter().find_map(|s| match s.kind.as_str() {
+        "agent" | "shell" => Some(s.kind.as_str()),
+        _ => None,
+    });
+    if kind == Some("agent")
+        || (kind.is_none() && (says("agent") || (tasks.is_empty() && !says("shell"))))
+    {
         return None;
     }
     let title = tasks
@@ -1552,6 +1563,19 @@ fn background_work<'a>(block: &'a Block, agent: Option<&hq::Agent>) -> Option<Ba
 fn task_activity<'a>(block: &'a Block, agent: Option<&hq::Agent>) -> &'a str {
     // HQ can close a request before Rex refreshes the catalog.
     block.activity_matching(|status| !agent.is_some_and(|agent| closed_request_report(status, agent)))
+}
+
+pub(crate) fn waiting_label(kind: &str) -> &'static str {
+    match kind {
+        "permission" | "approval" => "Approval requested",
+        "question" => "Open question",
+        "auth" | "login" => "Sign-in requested",
+        _ => "Input requested",
+    }
+}
+
+pub(crate) fn resolved(status: &ProgramStatus, agent: Option<&hq::Agent>) -> bool {
+    agent.is_some_and(|agent| closed_request_report(status, agent))
 }
 
 fn closed_request_report(status: &ProgramStatus, agent: &hq::Agent) -> bool {
@@ -2197,6 +2221,7 @@ pub(crate) fn workspace_dialog_open(s: &State) -> bool {
         || s.confirm_close.is_some()
         || s.retry_send.is_some()
         || s.task_cleanup.is_some()
+        || s.rex_details.is_some()
         || s.archive_retention.is_some()
         || s.usage.is_some()
         || pulls::link_editor::editing(s)
@@ -2213,6 +2238,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.connection_details.open
         || crate::review_ui::drafts::open(s)
         || s.task_cleanup.is_some()
+        || s.rex_details.is_some()
         || s.archive_retention.is_some()
         || s.usage.is_some()
     {
@@ -2538,6 +2564,20 @@ mod tests {
     fn block(statuses: serde_json::Value) -> Block {
         serde_json::from_value(serde_json::json!({"block_id": "block:b", "statuses": statuses}))
             .unwrap()
+    }
+
+    #[test]
+    fn structured_status_precedes_free_text() {
+        let reports = block(serde_json::json!([
+            {"state":"working","app":"claude-code","kind":"shell","msg":"Agent tests"}
+        ]));
+        assert_eq!(
+            watched(&reports, Some(&claude("done"))),
+            Some("Agent tests")
+        );
+        assert_eq!(waiting_label("permission"), "Approval requested");
+        assert_eq!(waiting_label("question"), "Open question");
+        assert_eq!(waiting_label("other"), "Input requested");
     }
 
     #[test]

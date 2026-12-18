@@ -42,7 +42,10 @@ The original connection stays available and can be disconnected.
   `http://127.0.0.1:8765`. Specify the absolute path to the token file on
   the client. Both HQ fields can stay blank for terminal access.
 - Android uses the phone's SSH key and the host's fingerprint. Follow
-  [Android setup](android/README.md#connect-another-server).
+  [Android setup](android/README.md#connect-another-server). New Android connections
+  retrieve HQ credentials over verified SSH by default. On the Rex server, run
+  `python3 scripts/collie-setup.py --install-hq` to check or start HQ and print
+  a setup code without credentials.
 
 Collie keeps one list of agents, spaces, pinned tasks, alerts and archived
 conversations. Finder, Archive and Notifications show the server name.
@@ -941,7 +944,7 @@ browser for pages that need scripts or cross-site navigation. The Browser's
 command palette also offers **Open page in system browser**. Ordinary web
 addresses resolve from the Mac. Use `publish-report` to open an overview on
 the Rex host through Collie's existing connection.
-Click a `file:///` link in the terminal, such as an HTML overview an agent
+On a local Mac session, click a `file:///` link, such as an overview an agent
 wrote, to open it in the Browser view, titled by the page. A file page loads
 with read access to its own folder, can't navigate to other files, and runs
 no scripts. For a page that needs its scripts, right-click the link and choose
@@ -952,6 +955,52 @@ With the terminal focused, use **Open last terminal link** or
 supported link on the current terminal screen, including in scrollback.
 Open a task report link from the linked agent terminal to read it within
 Review. Ordinary web links still open in the Browser in Command.
+
+### Inspect a remote terminal
+
+Choose **⋯ → Terminal details** in Command. Collie asks the selected Rex
+server for the current terminal size owner, blocked requests, program recovery
+information and listening ports. Use **Refresh** if a client moves or an app
+has just started. **Resize here** explicitly transfers control of the shared
+grid. This check runs on demand and does not add background polling.
+
+**Preview a running app.** Tap a link like `http://localhost:3000/settings`
+on Android, Command-click it on Mac, or choose **Preview from Rex** from
+the link menu. You can also pick a listener in Terminal details. Check the
+server, port and process, then choose **Open in browser**. For remote hosts,
+Collie rechecks the listener, binds a private local port and forwards it over
+SSH. The system browser handles scripts and WebSockets. Return to Collie and
+choose **Stop** to release the port. Closing the dialog or losing the Rex
+connection also stops forwarding. Closing just the browser tab does not.
+
+Only forward trusted HTTP apps. Other software on the device can connect
+to the loopback port while it is open. The first version requires an explicit
+port and a TCP listener Rex associates with this terminal on 127.0.0.1 or
+0.0.0.0. Public URLs, HTTPS links and ordinary local Mac links keep their
+usual behavior. Apps with hard-coded origins or ports may need adjustment.
+For static overviews, a task report works without a running server.
+
+**Preview a remote file.** Choose a `file:///` link or a recognized absolute
+artifact path such as `/tmp/result.png` or `/tmp/review.patch`. Use an explicit
+file URI for spaces and unusual names. Check the host, path and size before
+choosing **Download preview**. UTF-8 text is displayed literally (up to
+256 KiB). PNG and JPEG previews accept up to 8 MiB and 12 million pixels.
+Collie keeps one versioned preview in memory, scoped to this connection,
+terminal and path. Reopening checks the version with Rex. A changed file
+needs fresh approval. A file without a version is discarded on close.
+**Copy link address** remains available on older servers.
+
+**Check recovery before closing a task.** Terminal details asks the matching
+HQ host to verify a local provider transcript for this conversation. HQ
+checks the transcript header and working folder and returns a status only.
+The provider makes the final decision when you resume from **Archive**.
+If verification fails, keep the terminal open while checking the provider's
+history. A trusted Rex restart command alone cannot establish conversation
+continuity. Collie never runs the command from a restart record.
+Update `hq-host.py` on each host for transcript checks. Older hosts can
+continue to serve terminals and the normal archive workflow.
+
+### Link to a patch
 
 In a hosted task report, link directly to the native patch for a PR associated
 with that task. Use a fragment on a page in the same report directory and
@@ -2003,10 +2052,19 @@ releases and general AI news, coding tools, product design, engineering practice
 and career development. **Read**, **Watch** and **Listen** open the original
 source. Media stays on the source site. Tap **Save** on a story to keep it
 in **Saved**. Open **Details** to see the source domain, copy the original
-link or find an experiment to try.
-You can save the idea separately, adjust a topic's
-priority with **More like this** or **Less like this**, or use **Discuss** to
-prepare an editable agent prompt. Review it before starting the agent.
+link, adjust a topic’s priority with **More like this** or **Less like this**,
+or choose **Discuss** to prepare a conversation about the story.
+
+**Editor’s pick** highlights the story most worth your time and explains why.
+When the research suggests a practical improvement, **Recommendations** opens
+up to two proposals for Collie or your workflow. Each includes an action,
+the expected benefit, a success check and one or two source links. A brief
+can have no recommendations. Older editions retain their original **Story ideas**.
+
+Choose **Save idea** to keep a proposal in **Ideas** or **Review task** to
+open an editable agent task. Check the destination server and directory,
+choose the agent and press **Start** to run it. Reading, saving or opening
+the draft does not launch an agent.
 
 Install the matching HQ scripts on the primary host, including
 `hq_engineering.py`, and restart HQ. The host needs a signed-in Codex CLI
@@ -2014,12 +2072,17 @@ with live search and JSON search results. No notes checkout is needed.
 The provider runs in an empty temporary directory with read-only access,
 shell tools disabled, user configuration ignored and a 15-minute time limit.
 The prompt includes public interests, topic scores and up to 180 recent
-story titles and event identifiers. It does not include terminal output,
+story titles, topics and event identifiers, plus ideas from the last 30 stories.
+It does not include the checkout path, terminal output,
 private notes or repository files. Keep optional interests and sources public.
 
 To customize the defaults, create
 `${XDG_CONFIG_HOME:-$HOME/.config}/collie/engineering.json` on the primary host.
 All fields are optional. Add a `model` string to pin an available Codex model.
+Set `collie_checkout` to the absolute directory containing Collie’s
+`src/client.rs` and `android/AndroidManifest.xml` to prefill the working
+directory for Collie tasks on this host. Workflow tasks keep the usual
+directory picker.
 
 ```json
 {
@@ -2027,6 +2090,13 @@ All fields are optional. Add a `model` string to pin an available Codex model.
   "interests": "Remote agents, mobile terminal design and engineering leadership."
 }
 ```
+
+Every manual edition asks Codex to check [Rex releases](https://www.superlogical.com/rex/changelog),
+the [server API](https://www.superlogical.com/rex/docs/reference/api), and
+[Rune changes](https://github.com/anomalyco/rune/blob/dev/CHANGELOG.md) including
+merged PRs. Include a change only when it offers a concrete opportunity or
+compatibility concern. Rolling changelog links can recur for distinct release
+or revision identifiers. See [Rex opportunities](docs/rex-opportunities.md).
 
 The first search covers the past week. Later requests look back to the
 last edition, up to 30 days. HQ stores editions, saves and feedback in

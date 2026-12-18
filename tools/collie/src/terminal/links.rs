@@ -10,7 +10,7 @@ use crate::{State, command_ui::navigation};
 const REMOTE_FILE: &str = "This file path is on Rex. Copy the link address to use it there.";
 
 pub(super) fn can_open_on_client(s: &State, target: &collie::backend::Target, link: &WebLink) -> bool {
-    !link.is_file() || crate::reports::local_files(s, &target.session)
+    !link.is_file() || crate::reports::local_files(s, &target.session) || link.file_path().is_some()
 }
 
 pub(crate) struct Visit {
@@ -101,6 +101,13 @@ pub(super) fn open_default(
 ) -> bool {
     if !can_open_on_client(s, terminal.target(), link) || !terminal.current(s) {
         return false;
+    }
+    if crate::rex_ui::web(s, terminal.target(), link, tx) {
+        return true;
+    }
+    if link.is_file() && !crate::reports::local_files(s, &terminal.target().session) {
+        crate::rex_ui::preview(s, terminal.target(), link, tx);
+        return true;
     }
     #[cfg(collie_webview)]
     {

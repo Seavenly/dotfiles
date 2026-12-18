@@ -911,6 +911,13 @@ fn text_links<'a>(
             let prefixes: &[&[u8]] = match cell(start).text.as_str() {
                 "h" => &[b"http://", b"https://"],
                 "f" => &[b"file:///"],
+                "/" if start == 0
+                    || cell(start - 1)
+                        .text
+                        .ends_with(|c: char| c.is_whitespace() || matches!(c, '(' | '[')) =>
+                {
+                    &[b"/"]
+                }
                 "c" => &[b"collie://report/"],
                 "r" => &[b"rune-rex://report/"],
                 _ => continue,
@@ -958,6 +965,33 @@ fn text_links<'a>(
             }
             let end = start + url.len();
             offset = end.max(offset);
+            // Bare paths are common in agent output. Keep matching conservative
+            // so shell switches, fractions and URL fragments stay plain text.
+            if url.starts_with('/')
+                && !url.starts_with("//")
+                && url[1..].contains('/')
+                && !url.contains(['?', '#'])
+                && let Some((_, ext)) = url.rsplit_once('.')
+                && matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "png"
+                        | "jpg"
+                        | "jpeg"
+                        | "txt"
+                        | "log"
+                        | "md"
+                        | "patch"
+                        | "diff"
+                        | "json"
+                        | "rs"
+                        | "py"
+                        | "toml"
+                        | "csv"
+                )
+                && let Some(link) = WebLink::file(std::path::Path::new(&url))
+            {
+                return Some((start..end, link));
+            }
             if let Some(link) = WebLink::parse(&url) {
                 return Some((start..end, link));
             }
@@ -1250,6 +1284,23 @@ mod tests {
         assert_eq!(link.file_path().as_deref(), Some(path));
         assert_eq!(link.authority, "a page #2?.html");
         assert!(WebLink::file(std::path::Path::new("relative.html")).is_none());
+    }
+
+    #[test]
+    fn terminal_artifacts_accept_absolute_paths_only() -> Result<()> {
+        let target = Target {
+            session: "s".into(),
+            block: "b".into(),
+        };
+        let frame = TerminalScreen::from_vt(
+            &target,
+            100,
+            3,
+            b"Output (/tmp/example.png). See src/log.txt or //server/share.txt and /usr/bin/run",
+        )?;
+        let link = frame.last_screen_link().unwrap();
+        assert_eq!(link.url, "file:///tmp/example.png");
+        Ok(())
     }
 
     #[test]

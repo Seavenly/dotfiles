@@ -1608,6 +1608,20 @@ Should I start a canary after review?
         agent = eventually(lambda: next((row for row in attention()["agents"] if row["title"] == title), None))
         # A session HQ didn't start, or started before its hooks changed, carries no current stamp.
         assert agent["outdated"], agent
+        recovery = f"/v1/agents/{agent['id']}/recovery"
+        assert request(recovery) == {"status": "missing"}
+        if provider == "claude":
+            transcript = Path(env["CLAUDE_CONFIG_DIR"]) / "projects" / "fixture" / f"{conversation}.jsonl"
+            header = {"type": "user", "sessionId": conversation, "cwd": str(main)}
+        else:
+            transcript = Path(env["CODEX_HOME"]) / "sessions/2026/11/24" / f"rollout-test-{conversation}.jsonl"
+            header = {"type": "session_meta", "payload": {"id": conversation, "cwd": str(main)}}
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        transcript.write_text(json.dumps(header).replace(conversation, str(uuid4())) + "\n")
+        assert request(recovery) == {"status": "missing"}
+        transcript.write_text(json.dumps(header) + "\n")
+        assert request(recovery) == {"status": "verified"}
+        transcript.unlink()
         eventually(lambda: attention() and sqlite3.connect(root / "hq" / "attention.sqlite3").execute(
             "SELECT window_position FROM agent_sessions WHERE id = ?", (agent["id"],)).fetchone()[0] == 1)
         rpc("block.close", {**address, "block_id": block})

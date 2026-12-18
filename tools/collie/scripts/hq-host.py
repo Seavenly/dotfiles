@@ -1190,6 +1190,28 @@ def close_terminal(root, data):
 RESTART_EXIT_SECONDS = 10
 
 
+def recovery_status(root, agent):
+    """Check provider evidence on demand. Never transmit the ID, paths or transcript."""
+    with open_db(root) as db:
+        row = db.execute("SELECT provider, agent_id, cwd, background_viewer FROM agent_sessions WHERE id = ?",
+                         (agent,)).fetchone()
+    if not row or row["background_viewer"] or row["provider"] not in ("codex", "claude"):
+        return "unknown"
+    try:
+        provider = row["provider"]
+        conversation = hq_conversations.exact_uuid(row["agent_id"])
+        match = hq_conversations.match_transcript(
+            provider, hq_conversations.config_dir(provider), conversation,
+            time.monotonic() + hq_conversations.SCAN_SECONDS)
+        if not match:
+            return "missing"
+        if not Path(row["cwd"]).is_dir():
+            return "folder_missing"
+        return "verified"
+    except (ValueError, OSError, RuntimeError):
+        return "unknown"
+
+
 def restart_agent(root, agent):
     """Close a live session's terminal and resume its conversation in a new one where it was, so
     the provider starts again with HQ's current hooks. The session keeps its record, and so its
@@ -2975,7 +2997,10 @@ class Handler(BaseHTTPRequestHandler):
         path = url.path
         branch_route = re.fullmatch(r"/v1/agents/([0-9a-f]{32})/pulls/branch", path)
         cleanup_route = re.fullmatch(r"/v1/agents/([0-9a-f]{32})/cleanup-result", path)
-        if path.startswith("/reports/"):
+        recovery = re.fullmatch(r"/v1/agents/([0-9a-f]{32})/recovery", path)
+        if recovery and self.authorized():
+            self.send_json({"status": recovery_status(self.server.root, recovery.group(1))})
+        elif path.startswith("/reports/"):
             self.serve_report(path)
         elif path == "/v1/attention" and self.authorized():
             live = parse_qs(url.query).get("scope") == ["live"]

@@ -30,8 +30,11 @@ pub(crate) struct ConnectionView {
     user: TextEdit,
     socket: TextEdit,
     fingerprint: TextEdit,
+    auto_hq: bool,
     hq_port: TextEdit,
     hq_token: TextEdit,
+    setup_request: Arc<()>,
+    show_key: bool,
     notice: String,
 }
 
@@ -49,9 +52,10 @@ struct HqProfile {
     token: String,
 }
 
+pub(crate) type CheckReply = Receiver<Result<Option<(HqForward, String)>>>;
 struct ConnectionCheck {
     profile: ServerProfile,
-    reply: Receiver<Result<Option<HqForward>>>,
+    reply: CheckReply,
 }
 
 impl Default for ConnectionView {
@@ -71,8 +75,11 @@ impl Default for ConnectionView {
             user: TextEdit::new(""),
             socket: TextEdit::new(""),
             fingerprint: TextEdit::new(""),
+            auto_hq: true,
             hq_port: TextEdit::new("8765"),
             hq_token: TextEdit::new(""),
+            setup_request: Default::default(),
+            show_key: false,
             notice: String::new(),
         }
     }
@@ -224,35 +231,41 @@ pub(crate) fn restore_hq(
 ) -> Result<Option<crate::hq::Worker>> {
     let profile = server_profile(s, id, config)?;
     let identity = s.android.identity.clone().context("SSH key unavailable")?;
-    let catalog = s.worker.as_ref().context("Rex unavailable")?
+    let catalog = s
+        .worker
+        .as_ref()
+        .context("Rex unavailable")?
         .alert_catalog_for(id)
         .context("Rex server was disconnected")?;
     start_reader(s, id, profile, identity, catalog)
 }
 
 fn server_profile(s: &State, id: &str, config: &Config) -> Result<ServerProfile> {
-    let profile = if id.is_empty() {
-        s.android.profile.clone().context("No saved Rex profile")?
+    if id.is_empty() {
+        s.android.profile.clone().context("No saved Rex profile")
     } else {
-        ServerProfile {
-            rex: SshProfile {
-                host: config.host.clone(),
-                port: config.port.parse().context("Invalid SSH port")?,
-                user: config.user.clone(),
-                socket: config.socket.clone(),
-                fingerprint: config.fingerprint.clone(),
-            },
-            hq: if config.hq_port.is_empty() {
-                None
-            } else {
-                Some(HqProfile {
-                    port: config.hq_port.parse().context("Invalid HQ port")?,
-                    token: config.hq_token.clone(),
-                })
-            },
-        }
-    };
-    Ok(profile)
+        additional_profile(config)
+    }
+}
+
+fn additional_profile(config: &Config) -> Result<ServerProfile> {
+    Ok(ServerProfile {
+        rex: SshProfile {
+            host: config.host.clone(),
+            port: config.port.parse().context("Invalid SSH port")?,
+            user: config.user.clone(),
+            socket: config.socket.clone(),
+            fingerprint: config.fingerprint.clone(),
+        },
+        hq: if config.hq_port.is_empty() {
+            None
+        } else {
+            Some(HqProfile {
+                port: config.hq_port.parse().context("Invalid HQ port")?,
+                token: config.hq_token.clone(),
+            })
+        },
+    })
 }
 
 fn start_reader(
@@ -357,6 +370,7 @@ impl ConnectionView {
     }
 
     fn load_form(&mut self, profile: &ServerProfile) {
+        self.auto_hq = false;
         self.host = TextEdit::new(&profile.rex.host);
         self.port = TextEdit::new(profile.rex.port.to_string());
         self.user = TextEdit::new(&profile.rex.user);
@@ -397,7 +411,12 @@ impl ConnectionView {
             .as_ref()
             .is_some_and(|previous| previous.rex == rex);
         let token = self.hq_token.text.trim();
-        let hq = if token.is_empty() {
+        let hq = if self.auto_hq {
+            Some(HqProfile {
+                port: 8765,
+                token: String::new(),
+            })
+        } else if token.is_empty() {
             None
         } else {
             ensure!(
@@ -429,29 +448,40 @@ impl ConnectionView {
     }
 }
 
+fn begin_check(form: &ConnectionView, profile: &ServerProfile) -> Result<CheckReply> {
+    let identity = form
+        .identity
+        .clone()
+        .context("The phone’s SSH key is unavailable. Reopen Collie to retry loading it.")?;
+    let wake = form.wake.clone().context("The client is still starting")?;
+    let candidate = profile.clone();
+    let (send, reply) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("collie-connection-check".into())
+        .spawn(move || {
+            let hq = candidate.hq.as_ref().map(|hq| (hq.port, hq.token.as_str()));
+            let result = verify_connection(&candidate.rex, &identity, hq);
+            if send.send(result).is_ok() {
+                wake();
+            }
+        })?;
+    Ok(reply)
+}
+
+pub(crate) fn check_server(s: &State, config: &Config) -> Result<CheckReply> {
+    begin_check(&s.android, &additional_profile(config)?)
+}
+
 fn connect(s: &mut State) {
+    s.android.setup_request = Default::default();
+    s.android.show_key = false;
     let form = &mut s.android;
     if form.pending.is_some() {
         return;
     }
     let result = (|| -> Result<ConnectionCheck> {
-        let identity = form
-            .identity
-            .clone()
-            .context("The phone’s SSH key is unavailable. Reopen Collie to retry loading it.")?;
-        let wake = form.wake.clone().context("The client is still starting")?;
         let profile = form.read_form()?;
-        let candidate = profile.clone();
-        let (send, reply) = mpsc::sync_channel(1);
-        std::thread::Builder::new()
-            .name("collie-connection-check".into())
-            .spawn(move || {
-                let hq = candidate.hq.as_ref().map(|hq| (hq.port, hq.token.as_str()));
-                let result = verify_connection(&candidate.rex, &identity, hq);
-                if send.send(result).is_ok() {
-                    wake();
-                }
-            })?;
+        let reply = begin_check(form, &profile)?;
         Ok(ConnectionCheck { profile, reply })
     })();
     match result {
@@ -473,7 +503,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let policy_changed = crate::android_host::take_meter_change()
         && s.command.data_saver()
         && s.command.saver_metered_only();
-    let Some(check) = s.android.pending.take() else {
+    let policy_changed = crate::connection_ui::poll_check(s, tx) || policy_changed;
+    let Some(mut check) = s.android.pending.take() else {
         return policy_changed;
     };
     let checked_hq = match check.reply.try_recv() {
@@ -491,7 +522,17 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 .is_ok_and(|current| current == check.profile),
             "Settings changed while connecting. Connect again to check them."
         );
-        let checked_hq = checked_hq?;
+        let checked_hq = if let Some((forward, token)) = checked_hq? {
+            check
+                .profile
+                .hq
+                .as_mut()
+                .context("Missing HQ profile")?
+                .token = token;
+            Some(forward)
+        } else {
+            None
+        };
         let restore = s
             .android
             .profile
@@ -502,7 +543,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             s.show_command(tx);
             s.hide_report();
         }
-        start(s, check.profile, restore, checked_hq)?;
+        start(s, check.profile.clone(), restore, checked_hq)?;
+        s.android.load_form(&check.profile);
         crate::connection_ui::close(s);
         if s.html.open() {
             crate::local_html::focus_returned_report(s, tx);
@@ -526,6 +568,8 @@ pub(crate) fn edit(s: &mut State) {
 }
 
 pub(crate) fn cancel_edit(s: &mut State, tx: &mut Tx) -> bool {
+    s.android.setup_request = Default::default();
+    s.android.show_key = false;
     let checking = s.android.pending.take().is_some();
     let Some(profile) = s.android.profile.clone() else {
         if checking {
@@ -543,6 +587,35 @@ pub(crate) fn cancel_edit(s: &mut State, tx: &mut Tx) -> bool {
         crate::local_html::focus_returned_report(s, tx);
     }
     true
+}
+
+fn paste_setup(s: &mut State, tx: &mut Tx) {
+    s.android.setup_request = Default::default();
+    let request = s.android.setup_request.clone();
+    tx.read_clipboard(move |s: &mut State, content, _| {
+        let a = &mut s.android;
+        if !a.editing || !Arc::ptr_eq(&request, &a.setup_request) || a.pending.is_some() {
+            return;
+        }
+        match crate::connection_ui::setup::parse(content.text()) {
+            Err(e) => a.notice = e.to_string(),
+            Ok(c) => {
+                a.host = TextEdit::new(c.host);
+                a.user = TextEdit::new(c.user);
+                a.port = TextEdit::new(c.port);
+                a.socket = TextEdit::new(c.socket);
+                a.fingerprint = TextEdit::new(c.fingerprint);
+                a.auto_hq = c.hq_token.is_empty();
+                a.hq_port = TextEdit::new(if c.hq_port.is_empty() {
+                    "8765".to_owned()
+                } else {
+                    c.hq_port
+                });
+                a.hq_token = TextEdit::new(c.hq_token);
+                a.notice = "Check the host and fingerprint before connecting.".into();
+            }
+        }
+    });
 }
 
 pub(crate) fn view(s: &State) -> El {
@@ -569,6 +642,12 @@ pub(crate) fn view(s: &State) -> El {
         .child(note(
             "Connect NetBird, then enter your server’s SSH details.",
         ))
+        .children(s.android.profile.is_none().then(|| {
+            button("android-setup", "Paste setup code", paste_setup)
+                .h(44.)
+                .press_on_return()
+                .disabled(s.android.pending.is_some())
+        }))
         .child(
             row()
                 .w_full()
@@ -609,14 +688,24 @@ pub(crate) fn view(s: &State) -> El {
             |v| &v.fingerprint,
             |v| &mut v.fingerprint,
         ))
-        .child(
+        .child(crate::connection_ui::setup::hq_choice(
+            s.android.auto_hq,
+            |s, _| {
+                s.android.auto_hq = !s.android.auto_hq;
+                s.android.setup_request = Default::default();
+            },
+        ))
+        .children(
+            (!s.android.auto_hq).then(|| note("Leave the token blank for terminal access only.")),
+        )
+        .children((!s.android.auto_hq).then(|| {
             row()
                 .w_full()
                 .gap(8.0)
                 .child(field(
                     s,
                     "hq-token",
-                    "Collie HQ token (optional)",
+                    "HQ token",
                     |v| &v.hq_token,
                     |v| &mut v.hq_token,
                 ))
@@ -626,8 +715,8 @@ pub(crate) fn view(s: &State) -> El {
                         .shrink_by(0.0)
                         .min_w(76.0)
                         .w(76.0),
-                ),
-        )
+                )
+        }))
         .child(
             button(
                 "android-copy-key",
@@ -641,8 +730,23 @@ pub(crate) fn view(s: &State) -> El {
                         .and_then(Identity::public_key);
                     match key {
                         Ok(key) => {
-                            tx.copy(key);
-                            s.android.notice = "Public key copied".into();
+                            s.android.setup_request = Default::default();
+                            let request = s.android.setup_request.clone();
+                            s.android.show_key = true;
+                            s.android.notice = "Copying public key…".into();
+                            tx.copy_then(key, move |s: &mut State, result, _| {
+                                if !s.android.editing
+                                    || !Arc::ptr_eq(&request, &s.android.setup_request)
+                                {
+                                    return;
+                                }
+                                s.android.notice = if result.is_ok() {
+                                    "Public key copied"
+                                } else {
+                                    "Copy failed. Select the public key below the copy button."
+                                }
+                                .into();
+                            });
                         }
                         Err(error) => s.android.notice = format!("{error:#}"),
                     }
@@ -650,6 +754,11 @@ pub(crate) fn view(s: &State) -> El {
             )
             .h(44.0)
             .press_on_return(),
+        )
+        .children(
+            servers::public_key(s)
+                .filter(|_| s.android.show_key)
+                .map(|k| note(&k).w_full().wrap_anywhere().selectable(true)),
         )
         .child(
             primary_button(
@@ -741,7 +850,8 @@ fn field(
         .border(1.0, color(theme::QUIET))
         .focus_ring(1.0, -1.0, color(theme::LINK))
         .color(color(theme::TEXT))
-        .on_edit(move |s: &mut State| get_mut(&mut s.android));
+        .on_edit(move |s: &mut State| get_mut(&mut s.android))
+        .on_input_change(|s: &mut State, _| s.android.setup_request = Default::default());
     let input = if key == "hq-token" {
         input.secure()
     } else {

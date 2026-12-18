@@ -700,6 +700,7 @@ fn dialog_layers(s: &State, bounds: [f32; 4], touch: bool, reduced: bool) -> Vec
     push(terminal_close::dialog(s, bounds, touch), DIM);
     push(crate::connection_ui::dialog(s, bounds, touch), DIM);
     push(crate::task_cleanup_ui::view(s, bounds, touch), DIM);
+    push(crate::rex_ui::view(s, bounds, touch), DIM);
     push(crate::archive_retention_ui::view(s, bounds, touch), DIM);
     push(crate::usage_ui::view(s, bounds, touch), DIM);
     push(crate::terminal::composer::retry::dialog(s, bounds, touch), DIM);

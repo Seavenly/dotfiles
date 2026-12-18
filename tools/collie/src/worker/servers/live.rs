@@ -880,3 +880,98 @@ async fn preview_selection_keeps_the_last_drag_before_copy() -> Result<()> {
         Ok(())
     })).await?
 }
+
+#[tokio::test]
+#[ignore = "requires Rex and /bin/sh"]
+async fn rex_details_and_conditional_preview() -> Result<()> {
+    use crate::worker::download::{Content, Request, Response, read};
+    let (fixture, mut client, target) = Fixture::start("ARTIFACT").await?;
+    let endpoint = Endpoint::Unix(fixture.socket.clone());
+    let file = fixture._dir.path().join("test.txt");
+    fs::write(&file, "sample")?;
+    client.take_size(&target, 80, 24).await?;
+    let info = inspect::read(&endpoint, &target).await?;
+    ensure!(
+        info.owner.as_deref().is_some_and(|s| s.contains("Collie")),
+        "{info:?}"
+    );
+    ensure!(info.recovery == inspect::Recovery::Empty, "{info:?}");
+    let request = |approved, version| Request {
+        path: file.display().to_string(),
+        approved,
+        version,
+    };
+    sleep(Duration::from_millis(1550)).await;
+    ensure!(matches!(
+        read(&endpoint, &target, request(None, None)).await?,
+        Response::Confirm(6)
+    ));
+    let Response::Loaded(Some(version), Content::Text(data)) =
+        read(&endpoint, &target, request(Some(6), None)).await?
+    else {
+        anyhow::bail!("Missing preview")
+    };
+    ensure!(data == "sample");
+    ensure!(matches!(
+        read(&endpoint, &target, request(None, Some(version.clone()))).await?,
+        Response::Unchanged
+    ));
+    fs::write(&file, "replaced")?;
+    ensure!(matches!(
+        read(&endpoint, &target, request(Some(6), Some(version))).await?,
+        Response::Confirm(8)
+    ));
+    fs::remove_file(&file)?;
+    ensure!(read(&endpoint, &target, request(None, None)).await.is_err());
+    Ok(())
+}
+
+#[cfg(all(feature = "android-client", not(target_os = "android")))]
+#[tokio::test]
+#[ignore = "run scripts/test-rex-preview.py"]
+async fn isolated_ssh_web_preview() -> Result<()> {
+    use crate::worker::forward;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpStream,
+    };
+    let local = tokio::task::LocalSet::new();
+    local.run_until(async {
+        let (fixture,mut backend,_)=Fixture::start("preview").await?;
+        fs::write(fixture._dir.path().join("example.txt"),"live server")?;
+        let session=backend.control.call("session.create",json!({"initial_windows":[{"layout":{"block":{
+            "flavor":"com.superlogical.terminal.shell","options":{"shell":"none","command":["/usr/bin/python3","-m","http.server","0","--bind","127.0.0.1"],"cwd":fixture._dir.path()}
+        }}}]})).await?;
+        let target=Target{session:session["session_id"].as_str().unwrap().into(),block:session["initial_windows"][0]["block_ids"][0].as_str().unwrap().into()};
+        let unix=Endpoint::Unix(fixture.socket.clone());
+        let ssh=crate::android_ssh::preview_fixture(&fixture.socket).await?;
+        let port=timeout(Duration::from_secs(10),async{
+            loop {
+                if let Some(port)=inspect::read(&unix,&target).await?.ports.unwrap_or_default().first(){
+                    break Ok::<_,anyhow::Error>(port.port)
+                }
+                sleep(Duration::from_millis(150)).await;
+            }
+        }).await??;
+        let mut leases=Vec::new();
+        for endpoint in [unix,ssh] {
+            let (reply,result)=oneshot::channel();
+            let request=forward::Request{port,ssh:Some(("fixture".into(),Some(std::env::var("COLLIE_PREVIEW_CONFIG")?.into())))};
+            tokio::task::spawn_local(forward::run(endpoint,target.clone(),request,reply,Arc::new(||{})));
+            leases.push(result.await?.map_err(anyhow::Error::msg)?);
+        }
+        ensure!(leases[0].port!=leases[1].port);
+        while let Some(lease)=leases.pop(){
+            let addr=("127.0.0.1",lease.port);
+            let mut stream=TcpStream::connect(addr).await?;
+            stream.write_all(b"GET /example.txt?x=1 HTTP/1.0\r\nHost: localhost\r\n\r\n").await?;
+            let mut body=String::new();
+            timeout(Duration::from_secs(6),stream.read_to_string(&mut body)).await??;
+            ensure!(body.ends_with("live server"),"Preview failed");
+            drop(lease);
+            sleep(Duration::from_millis(100)).await;
+            ensure!(TcpStream::connect(addr).await.is_err());
+        }
+        Ok(())
+    }).await
+}

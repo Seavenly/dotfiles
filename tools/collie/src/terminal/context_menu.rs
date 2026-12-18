@@ -97,7 +97,18 @@ fn items(
         menu = menu.item(PopupItem::new("live", "Back to live"));
     }
     if let Some(link) = web_link {
-        menu = link_items(menu, link, preview, super::links::can_open_on_client(s, target, link));
+        if !crate::reports::local_files(s, &target.session) && crate::rex_ui::forwardable(link) {
+            return menu
+                .separator()
+                .item(PopupItem::new("open-link", "Preview from Rex…"))
+                .item(PopupItem::new("copy-link", "Copy link address"));
+        }
+        menu = link_items(
+            menu,
+            link,
+            preview,
+            crate::reports::local_files(s, &target.session),
+        );
     }
     menu
 }
@@ -105,7 +116,9 @@ fn items(
 fn link_items(mut menu: PopupMenu, link: &WebLink, preview: bool, local_files: bool) -> PopupMenu {
     menu = menu.separator();
     if link.is_file() && !local_files {
-        return menu.item(PopupItem::new("copy-link", "Copy link address"));
+        return menu
+            .item(PopupItem::new("rex-file", "Preview from Rex…"))
+            .item(PopupItem::new("copy-link", "Copy link address"));
     }
     if preview {
         menu = menu.item(PopupItem::new("open-collie-link", "Open in Collie"));
@@ -132,9 +145,29 @@ const REVEAL: &str = if cfg!(target_os = "macos") {
     "Show in folder"
 };
 
-fn link_action(s: &State, target: &collie::backend::Target, action: Option<&str>, link: Option<WebLink>, tx: &mut Tx) -> Result<(), String> {
+fn link_action(
+    s: &mut State,
+    target: &collie::backend::Target,
+    action: Option<&str>,
+    link: Option<WebLink>,
+    tx: &mut Tx,
+) -> Result<(), String> {
+    if action == Some("open-link")
+        && let Some(link) = &link
+        && crate::rex_ui::web(s, target, link, tx)
+    {
+        return Ok(());
+    }
+    if action == Some("rex-file")
+        && let Some(link) = &link
+    {
+        crate::rex_ui::preview(s, target, link, tx);
+        return Ok(());
+    }
     if action != Some("copy-link")
-        && link.as_ref().is_some_and(|link| !super::links::can_open_on_client(s, target, link))
+        && link
+            .as_ref()
+            .is_some_and(|link| link.is_file() && !crate::reports::local_files(s, &target.session))
     {
         return Ok(());
     }
@@ -164,6 +197,13 @@ pub(super) fn open_in_collie(
     tx: &mut Tx,
 ) {
     if !terminal.current(s) || !can_preview(s, terminal) || !super::links::can_open_on_client(s, terminal.target(), link) {
+        return;
+    }
+    if link.is_file() && !crate::reports::local_files(s, &terminal.target().session) {
+        crate::rex_ui::preview(s, terminal.target(), link, tx);
+        return;
+    }
+    if crate::rex_ui::web(s, terminal.target(), link, tx) {
         return;
     }
     let target = terminal.target().clone();
@@ -290,11 +330,13 @@ mod tests {
         let file = WebLink::file(std::path::Path::new("/tmp/review.html")).unwrap();
         let phone = link_items(PopupMenu::new(), &file, true, false);
         assert!(phone.find("copy-link").is_some());
+        assert!(phone.find("rex-file").is_some());
         for id in ["open-collie-link", "open-link", "reveal-link"] {
             assert!(phone.find(id).is_none(), "Phone offers {id} for a Rex file");
         }
 
         let desktop = link_items(PopupMenu::new(), &file, true, true);
+        assert!(phone.find("rex-file").is_some());
         for id in ["open-collie-link", "open-link", "reveal-link"] {
             assert!(desktop.find(id).is_some(), "Desktop lost {id} for a local file");
         }

@@ -1036,6 +1036,7 @@ fn blocked(s: &State) -> bool {
         || s.wait_target.is_some()
         || s.confirm_close.is_some()
         || s.task_cleanup.is_some()
+        || s.rex_details.is_some()
         || s.archive_retention.is_some()
         || s.command.rename.is_some()
         || s.command.finder.is_some()

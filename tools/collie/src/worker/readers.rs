@@ -333,7 +333,7 @@ async fn catalog_loop(
         let result = tokio::select! {
             result = async {
                 if backend.is_none() {
-                    backend = Some(Reader::new(Backend::connect_endpoint(&endpoint).await?));
+                    backend = Some(Reader::new(Backend::connect_reader(&endpoint).await?));
                 }
                 let reader = backend.as_mut().expect("connected catalog");
                 // Reader validates the event stream and server revision before
@@ -556,7 +556,7 @@ impl PreviewTask {
             role,
             activity,
         } = self;
-        let mut backend = Backend::connect_endpoint(endpoint).await?;
+        let mut backend = Backend::connect_reader(endpoint).await?;
         let mut stream = TerminalStream::connect_endpoint(endpoint, &mut backend, target).await?;
         // session.attach keeps delivering events on the preview control socket.
         // A full russh channel can block every channel on this SSH connection.

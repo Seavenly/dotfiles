@@ -106,7 +106,11 @@ details.
 
 ## Set up
 
-1. Install the ARM64 APK and connect the phone to NetBird.
+Install the ARM64 APK and connect the phone to NetBird. On a new installation
+or in **Servers → Add server**, use **Paste setup code** as described below.
+Manual setup remains available.
+
+1. Check that the phone can reach the SSH host.
 2. Enter the VM’s NetBird address, SSH port, SSH user, and absolute Rex socket
    path. On the VM, `rex whoami --json` reports the socket in its `endpoint`
    field. Use the path after `unix://`.
@@ -117,9 +121,10 @@ details.
    generates the key inside its Android no-backup directory. Upgrades with the
    same signing key reuse it. The SSH account needs Unix-socket forwarding
    and permission to open the Rex socket.
-5. To connect Collie HQ, enter its host-local port, normally 8765, and paste
-   the HQ token directly into the masked field. HQ uses SSH TCP forwarding
-   and supplies Today, Review, Epic, and the linked report workflows.
+5. Leave automatic HQ selected. HQ uses SSH TCP forwarding to loopback port
+   8765. The initial check also needs permission to run a fixed command over
+   SSH to read the account’s HQ token. For forwarding-only SSH accounts,
+   select **Change HQ settings** and enter the credentials privately.
 
 Collie saves its connection settings and last terminal in private Android
 storage. Reopening Collie also restores the last workspace for that Rex
@@ -323,10 +328,64 @@ Meeting recording and transcription use the optional macOS recorder.
 
 Choose **Settings** → **Servers**. The server icon in **Details** and the
 connection indicator on the inner display open this same list.
-Tap **Add server**. Copy the phone's public key to the new host's authorized
-keys using the same setup procedure as for your first connection. Enter a
-name, host, SSH user and port, verified SHA256 host fingerprint and absolute
-Rex socket path. To use HQ, supply that host's HQ port and token together.
+Tap **Add server**. Choose **Copy SSH public key** first. The phone shows the
+selectable key and confirms the clipboard result. Give only this public line
+to the trusted SSH account administrator. Add it once to that account’s
+`~/.ssh/authorized_keys`, preserving existing entries and restrictions.
+The same phone key works on each authorized host.
+
+On the destination host, as the SSH account that owns the running Rex server,
+run the [setup helper](../scripts/collie-setup.py) from the Collie directory.
+
+```sh
+python3 scripts/collie-setup.py --install-hq
+```
+
+The helper checks the local HQ attention endpoint. A healthy installation
+stays running. If HQ is offline, `--install-hq` installs or starts the
+Linux systemd user service or runs the existing macOS launchd installer
+from this checkout. Without that flag the helper asks first in a terminal
+and exits with instructions when run unattended. An occupied port with
+failed authentication stops setup. Use a trusted checkout and run as the
+Rex user, without sudo.
+
+Copy the single `collie-v1:` line containing the machine name, NetBird IP,
+user, SSH port (22), Ed25519 host fingerprint and local Rex socket.
+It contains no token. For a different address, SSH port or label use
+`--host studio.internal --port 2222 --name Studio`. For nonstandard
+installations use `--socket` or `--host-key` with an absolute socket path or
+the server’s Ed25519 public key file. The helper needs Python 3.9+, OpenSSH
+and, for automatic discovery, NetBird and Rex on PATH. HQ needs Python 3.10+.
+
+Transfer the line over a trusted channel. Choose **Paste setup code**,
+verify the host and fingerprint against the trusted server and tap **Save**
+(**Connect** on first launch). Pasting replaces the draft, including any
+HQ token. It never saves or initiates a connection. Existing saved endpoints
+cannot be replaced by paste. If the other agent has an earlier checkout,
+send it this request along with the phone public key.
+
+> Add my supplied phone public key once to this SSH account’s authorized_keys.
+> Preserve existing keys and restrictions. Ensure Collie HQ is running under
+> this account on loopback port 8765 using the repository’s install instructions.
+> Return a single line starting
+> with collie-v1: immediately followed by compact JSON with name, host
+> (NetBird IP), user, port (SSH integer), socket (absolute path from rex
+> whoami --json without unix://) and fingerprint (SHA256: value from
+> ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub). No secrets or HQ token.
+
+Automatic HQ is the default for first launch and additional Android servers
+as of 0.2.242, including codes from older helpers. After checking the pinned
+SSH host key and Rex socket, Collie reads `~/.local/state/collie-hq/token`
+through that authenticated connection. It checks HQ through an SSH forward
+before saving. Failure leaves the draft open. Saved servers keep their existing
+configuration. To upgrade an existing terminal-only server, open
+**Edit connection → Use automatic HQ → Save**.
+
+For a nonstandard port or token location, use **Change HQ settings** and
+supply the port and token privately. To use Rex alone, run the helper with
+`--skip-hq-check` and choose **Change HQ settings** after pasting. Leave the
+HQ fields blank. For older clients only, `--include-hq` embeds a plaintext
+token in the code. Keep that code out of chat, logs and shared clipboards.
 The additional settings are encrypted with Android Keystore. A blank token
 on an edit keeps the current token when the HQ port stays the same.
 

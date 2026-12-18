@@ -91,7 +91,7 @@ impl Config {
             && self.user == other.user
     }
 
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         ensure!(
             self.socket.starts_with('/')
                 && !self.socket.contains(':')
@@ -325,8 +325,7 @@ pub(crate) fn public_key(s: &State) -> Option<String> {
     return s.android.identity.as_ref()?.public_key().ok();
     #[cfg(not(target_os = "android"))]
     {
-        let _ = s;
-        None
+        s.demo.then(|| "ssh-ed25519 TEST collie-android".to_owned())
     }
 }
 

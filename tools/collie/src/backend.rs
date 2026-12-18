@@ -165,6 +165,13 @@ impl Backend {
         ))
     }
 
+    pub(crate) async fn connect_reader(endpoint: &Endpoint) -> Result<Self> {
+        Ok(Self::with_control(
+            endpoint,
+            Control::handshake(endpoint, API_REVISION).await?,
+        ))
+    }
+
     pub(crate) async fn connect_for_shell_creation(endpoint: &Endpoint) -> Result<Self> {
         let control = Control::connect_endpoint(endpoint, KEYED_CREATION_REVISION).await?;
         Ok(Self::with_control(endpoint, control))

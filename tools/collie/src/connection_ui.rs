@@ -1,5 +1,10 @@
 mod form;
 mod manager;
+pub(crate) mod setup;
+#[cfg(target_os = "android")]
+pub(crate) fn poll_check(s: &mut State, tx: &mut Tx) -> bool {
+    manager::poll_check(s, tx)
+}
 #[cfg(feature = "desktop")]
 pub(crate) mod proof;
 
@@ -300,14 +305,24 @@ fn fields(s: &State, server_id: &str) -> Vec<(&'static str, String)> {
             } else {
                 format!("{} min ago", age.as_secs() / 60)
             };
-            fields.push(("Last interruption", format!("{reason} · {age} · {count} total")));
+            fields.push((
+                "Last interruption",
+                format!("{reason} · {age} · {count} total"),
+            ));
         }
         if let Some((age, count)) = s.worker.as_ref().and_then(|w| w.last_queue_full(server_id)) {
             let now = unix_time();
             let age = relative_age(now.saturating_sub(age.as_secs()), now).unwrap_or_default();
-            let when = if age == "now" { "just now".into() } else { format!("{age} ago") };
+            let when = if age == "now" {
+                "just now".into()
+            } else {
+                format!("{age} ago")
+            };
             let attempts = if count == 1 { "attempt" } else { "attempts" };
-            fields.push(("Queue full", format!("{when} · {count} rejected {attempts}")));
+            fields.push((
+                "Queue full",
+                format!("{when} · {count} rejected {attempts}"),
+            ));
         }
         let catalog = if current {
             s.snapshot.catalog_error.as_ref()
@@ -421,7 +436,8 @@ fn fields(s: &State, server_id: &str) -> Vec<(&'static str, String)> {
             ));
         }
     }
-    if let Some(reason) = servers::list(s).into_iter()
+    if let Some(reason) = servers::list(s)
+        .into_iter()
         .find(|server| server.id == server_id)
         .and_then(|server| server.error)
         && !fields.iter().any(|(_, value)| *value == reason)

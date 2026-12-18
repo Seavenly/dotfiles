@@ -283,6 +283,10 @@ impl Bundle {
         Ok(())
     }
 
+    pub(crate) fn ssh_config(&self) -> Option<PathBuf> {
+        self.ssh.as_ref()?.config.clone()
+    }
+
     pub fn ssh_destination(&self) -> Option<(&str, &str)> {
         self.ssh
             .as_ref()

@@ -52,7 +52,11 @@ pub(crate) fn run(mut state: State, dir: &Path) -> Result<()> {
     tap(&mut rt, "connection-details")?;
     screenshot(&mut rt, &dir.join("server-warning.png"))?;
     visible_controls(&rt, &["server-warning/"])?;
-    ensure!(super::fields(&rt.state, "").iter().any(|(_, value)| value.contains("HQ unavailable")));
+    ensure!(
+        super::fields(&rt.state, "")
+            .iter()
+            .any(|(_, value)| value.contains("HQ unavailable"))
+    );
     ensure!(rt.find("server-warning/mac").is_none());
     tap(&mut rt, "server-settings/")?;
     visible_controls(&rt, &["server-retry"])?;
@@ -240,7 +244,11 @@ fn mobile(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .to_string()
             .contains("Usage on MacBook, selected")
     );
-    ensure!(rt.accessibility_json().to_string().contains("Server settings, MacBook"));
+    ensure!(
+        rt.accessibility_json()
+            .to_string()
+            .contains("Server settings, MacBook")
+    );
     tap(rt, "usage-connection")?;
     visible_controls(rt, &["server-toggle", "server-diagnostics"])?;
     ensure!(
@@ -271,6 +279,124 @@ fn mobile(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         )?;
     }
     tap(rt, "server-add")?;
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    clipboard.fail_writes(Some("Unavailable"));
+    rt.set_viewport((390., 840.), 1.);
+    step(rt);
+    tap(rt, "server-key")?;
+    for _ in 0..5 {
+        step(rt);
+    }
+    ensure!(clipboard.text().is_none());
+    ensure!(
+        !rt.accessibility_json().to_string().contains("Key copied"),
+        "reported success on failed SSH key copy"
+    );
+    visible_controls(rt, &["server-public-key"])?;
+    screenshot(rt, &dir.join("server-key-failed.png"))?;
+    clipboard.fail_writes(None);
+    tap(rt, "server-key")?;
+    for _ in 0..5 {
+        step(rt);
+    }
+    ensure!(
+        clipboard.text().as_deref().map(String::as_str) == Some("ssh-ed25519 TEST collie-android")
+    );
+    ensure!(rt.accessibility_json().to_string().contains("Key copied"));
+    clipboard.set_text(r#"collie-v1:{"name":"Studio","host":"studio.internal","port":2222,"user":"dev","socket":"/run/rex.sock","fingerprint":"SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}"#);
+    tap(rt, "server-paste")?;
+    for _ in 0..5 {
+        step(rt);
+    }
+    let config = rt
+        .state
+        .connection_details
+        .form
+        .as_ref()
+        .unwrap()
+        .values(true);
+    ensure!(
+        config.name == "Studio"
+            && config.host == "studio.internal"
+            && config.port == "2222"
+            && config.user == "dev"
+            && config.socket == "/run/rex.sock"
+    );
+    ensure!(config.hq_port == "8765" && config.hq_token.is_empty());
+    ensure!(rt.find("server-token").is_none());
+    screenshot(rt, &dir.join("server-filled.png"))?;
+    tap(rt, "setup-hq-mode")?;
+    ensure!(
+        rt.state
+            .connection_details
+            .form
+            .as_ref()
+            .unwrap()
+            .values(true)
+            .hq_port
+            .is_empty()
+    );
+    tap(rt, "setup-hq-mode")?;
+    ensure!(
+        rt.state
+            .connection_details
+            .form
+            .as_ref()
+            .unwrap()
+            .values(true)
+            == config
+    );
+    println!("PASS automatic HQ, manual terminal access and restoring automatic HQ");
+    clipboard.set_text("not a code");
+    tap(rt, "server-paste")?;
+    for _ in 0..5 {
+        step(rt);
+    }
+    ensure!(
+        rt.state.connection_details.error.is_some()
+            && rt
+                .state
+                .connection_details
+                .form
+                .as_ref()
+                .unwrap()
+                .values(true)
+                == config
+    );
+    tap(rt, "server-cancel")?;
+    tap(rt, "server-add")?;
+    // Finish both clipboard operations after their original draft has been replaced.
+    clipboard.set_text(r#"collie-v1:{"name":"Office","host":"office","port":22,"user":"dev","socket":"/rex","fingerprint":"SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}"#);
+    rt.update(|s, tx| {
+        super::form::paste(s, tx);
+        s.connection_details.form = Some(Box::new(super::form::Form::new(None)));
+    });
+    for _ in 0..5 {
+        step(rt);
+    }
+    ensure!(
+        rt.state
+            .connection_details
+            .form
+            .as_ref()
+            .unwrap()
+            .values(true)
+            .host
+            .is_empty()
+    );
+    rt.update(|s, tx| {
+        super::form::copy_key(s, tx);
+        s.connection_details.form = Some(Box::new(super::form::Form::new(None)));
+    });
+    for _ in 0..5 {
+        step(rt);
+    }
+    ensure!(!rt.accessibility_json().to_string().contains("Key copied"));
+    println!("PASS stale clipboard results leave a replacement draft untouched");
+    println!(
+        "PASS SSH clipboard rejection, retry and setup code import with invalid paste preserving the draft"
+    );
     for (width, inset) in [(390., 0.), (256., 592.), (195., 650.)] {
         rt.set_viewport((width, 840.), 1.);
         rt.set_keyboard_inset(inset);

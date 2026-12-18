@@ -304,6 +304,28 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resul
     );
 
     tap(rt, "terminal-actions")?;
+    tap(rt, "rex-details")?;
+    wait(rt, |s| crate::rex_ui::inspected(s))?;
+    screenshot(rt, &dir.join("terminal-details.png"))?;
+    tap(rt, "rex-close")?;
+    ensure!(rt.state.rex_details.is_none());
+    let artifact = dir.join("preview.md");
+    std::fs::write(
+        &artifact,
+        "# Preview verified\n\nThis is plain text. <script>neverExecuted()</script>",
+    )?;
+    let link = collie::terminal_screen::WebLink::file(&artifact).context("File link")?;
+    rt.update(|s, tx| {
+        let target = s.snapshot.selected.clone().unwrap();
+        crate::rex_ui::preview(s, &target, &link, tx);
+    });
+    wait(rt, |s| crate::rex_ui::file_confirm(s))?;
+    screenshot(rt, &dir.join("terminal-file-confirm.png"))?;
+    tap(rt, "rex-download")?;
+    wait(rt, crate::rex_ui::file_loaded)?;
+    screenshot(rt, &dir.join("terminal-file.png"))?;
+    tap(rt, "rex-close")?;
+    tap(rt, "terminal-actions")?;
     super::visible_controls(rt, &["terminal-select-text", "terminal-copy-screen"])?;
     screenshot(rt, &dir.join("terminal-copy-actions.png"))?;
     tap(rt, "terminal-select-text")?;

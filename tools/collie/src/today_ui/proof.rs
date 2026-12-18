@@ -3986,6 +3986,21 @@ pub(crate) fn engineering(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "engineering/choose")?;
     wait_for_edition(rt)?;
     screenshot(rt, &dir.join("engineering-phone.png"))?;
+    crate::proof::visible_controls(rt, &["engineering/1/pick", "engineering/recommendations"])?;
+    tap(rt, "engineering/recommendations")?;
+    screenshot(rt, &dir.join("engineering-actions.png"))?;
+    crate::proof::visible_controls(rt, &["engineering/1/evidence-0", "engineering/1/evidence-1", "engineering/1/prepare"])?;
+    ensure!(rt.find("engineering/2/recommendation").is_none());
+    tap(rt, "engineering/1/prepare")?;
+    let launch = &rt.state.launch;
+    ensure!(launch.open && !launch.pending && launch.cwd.text == "/work/collie"
+        && launch.prompt.text.contains("ten patches")
+        && launch.prompt.text.contains("missed defects")
+        && launch.prompt.text.contains("https://example.org/releases/1")
+        && launch.prompt.text.contains("https://example.org/releases/2"));
+    screenshot(rt, &dir.join("engineering-prepare.png"))?;
+    tap(rt, "launch-cancel")?;
+    tap(rt, "engineering/recommendations")?;
     for width in [205., 256., 320., 390.] {
         rt.set_viewport((width, 800.), 1.0);
         step(rt);

@@ -16,6 +16,7 @@ use tokio::{
     task::JoinSet,
 };
 mod catalog;
+pub mod inspect;
 mod layout;
 mod panes;
 mod readers;
@@ -26,6 +27,10 @@ pub use servers::{ServerStatus, Worker};
 mod motion;
 #[cfg(feature = "client")]
 mod upload;
+#[cfg(feature = "client")]
+pub mod download;
+#[cfg(feature = "client")]
+pub mod forward;
 pub use layout::Change as LayoutChange;
 use readers::{PreviewReader, Readers};
 
@@ -180,7 +185,23 @@ pub enum ShellDirectory {
 #[derive(Debug)]
 pub enum Command {
     Reconnect,
+    Inspect {
+        target: Target,
+        reply: oneshot::Sender<Result<inspect::Details, String>>,
+    },
     Select(Target, u64),
+    #[cfg(feature = "client")]
+    Forward {
+        target: Target,
+        request: forward::Request,
+        reply: oneshot::Sender<Result<forward::Lease, String>>,
+    },
+    #[cfg(feature = "client")]
+    Download {
+        target: Target,
+        request: download::Request,
+        reply: oneshot::Sender<Result<download::Response, String>>,
+    },
     #[cfg(feature = "client")]
     UploadFile {
         target: Target,
@@ -644,6 +665,37 @@ async fn connected(
                 }
                 match command {
                     Command::Reconnect => return Ok(true),
+                    Command::Inspect { target, mut reply } => {
+                        let endpoint = endpoint.clone();
+                        let wake = wake.clone();
+                        uploads.spawn_local(async move {
+                            tokio::select! {
+                                _ = reply.closed() => return,
+                                result = inspect::read(&endpoint, &target) => {
+                                    let _ = reply.send(result.map_err(|_| "Could not inspect this terminal.".into()));
+                                    wake();
+                                }
+                            }
+                        });
+                    }
+                    #[cfg(feature = "client")]
+                    Command::Forward { target, request, reply } => {
+                        uploads.spawn_local(forward::run(endpoint.clone(),target,request,reply,wake.clone()));
+                    }
+                    #[cfg(feature = "client")]
+                    Command::Download { target, request, mut reply } => {
+                        let endpoint = endpoint.clone();
+                        let wake = wake.clone();
+                        uploads.spawn_local(async move {
+                            tokio::select! {
+                                _ = reply.closed() => return,
+                                result = tokio::time::timeout(Duration::from_secs(35), download::read(&endpoint,&target,request)) => {
+                                    let _ = reply.send(result.map_err(|_|"Preview timed out.".to_owned()).and_then(|r|r.map_err(|e|e.to_string())));
+                                    wake();
+                                }
+                            }
+                        });
+                    }
                     #[cfg(feature = "client")]
                     Command::UploadFile { target, selection, file, reply }
                         if state.selected.as_ref() == Some(&target) && state.selection_ack == selection =>

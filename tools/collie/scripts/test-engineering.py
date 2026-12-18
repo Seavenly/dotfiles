@@ -35,16 +35,82 @@ def edition(*items):
                 stories=list(items)), {eng.canonical(x["url"]) for x in items}
 
 
+def featured():
+    result, links = edition(article(), dict(article(2), topic="Career", title="What good delegation looks like",
+        author="Engineering Conversations", medium="Listen", duration="28 min",
+        summary="A staff engineer explains when to delegate a decision and how to set checkpoints without interrupting the work."))
+    for story in result["stories"]:
+        del story["idea"]
+    result.update(pick_event="model-1", pick_reason="See which review failures a cheaper model catches.",
+                  recommendations=[dict(area="Workflow", action="Compare two review strategies on ten patches.",
+                    benefit="Check whether a quick first pass saves time without missing defects.",
+                    check="Record time and missed defects for both strategies.", events=["model-1", "model-2"])])
+    return result, links
+
+
+def verify_recommendations(root):
+    now = int(time.time())
+    for mode in ("full", "none", "missing", "duplicate", "invalid"):
+        with host["open_db"](root / mode) as db:
+            result, links = featured()
+            result["stories"].reverse()
+            if mode == "none":
+                result["recommendations"] = []
+            if mode == "missing":
+                links.remove(eng.canonical(article(2)["url"]))
+            if mode == "duplicate":
+                eng.publish(db, *edition(article(2)), now)
+            if mode == "invalid":
+                result["recommendations"][0]["events"] = ["model-1", "invented"]
+            assert not eng.publish(db, result, links, now)
+            stories = eng.page(db, {}, now)["stories"]
+            assert stories[0]["pick"] and stories[0]["url"] == article()["url"]
+            assert sum(bool(story["idea"]) for story in stories) == int(mode == "full")
+            if mode == "full":
+                assert stories[0]["related_url"] == article(2)["url"]
+                db.execute("UPDATE engineering_stories SET idea_saved=1 WHERE id=1")
+                assert eng.page(db, {"view": "ideas"}, now)["stories"] == [dict(stories[0], idea_saved=True)]
+    service = eng.Service(lambda: host["open_db"](root / "none"))
+    try:
+        service.request(dict(action="idea_saved", story=1, value=1))
+        raise AssertionError("Saved an empty suggestion")
+    except ValueError as error:
+        assert "no recommendation" in str(error)
+    print("PASS optional recommendations, verified references, saved sources and editor selection")
+
+
+def verify_dependencies(root):
+    with host["open_db"](root) as db:
+        for url, first, second in (
+            ("https://www.superlogical.com/rex/changelog?platform=server",
+             "rex-server-1.0.1", "rex-server-1.0.2-preview.3"),
+            ("https://github.com/anomalyco/rune/blob/dev/CHANGELOG.md", "rune-pr-120", "rune-pr-121"),
+        ):
+            entry = dict(article(), event=first, title=first, url=url)
+            assert not eng.publish(db, *edition(entry), 123)
+            repeated = dict(entry, title="New headline for " + first)
+            assert "No new" in eng.publish(db, *edition(repeated), 124)
+            followup = dict(entry, event=second, title=second)
+            assert not eng.publish(db, *edition(followup), 125)
+            assert eng.page(db, {}, 125)["stories"][0]["url"] == url
+        assert eng.dependency_key("example.org/rex/changelog?", "rex-server-1-0-1") == "example.org/rex/changelog?"
+    print("PASS new Rex and Rune releases on rolling changelogs without repeated editions")
+
+
 def verify_provider(root):
     """Exercise the CLI contract with captured-style events and a fake model."""
     def execute(command, *, input, cwd, **options):
         assert "--search" in command and "--ephemeral" in command and "read-only" in command
         assert "--ignore-user-config" in command and "shell_tool" in command
+        assert "superlogical.com/rex/changelog" in input and "github.com/anomalyco/rune" in input
+        assert str(root) not in input
         assert "model" in input and "AI news" in input and "previous-event" in input
         assert "compiler tools" in input and "example.org" in input
         assert command[command.index("--model") + 1] == "fixture"
         schema = json.loads(Path(command[command.index("--output-schema") + 1]).read_text())
         assert schema["properties"]["stories"]["items"]["additionalProperties"] is False
+        assert "idea" not in schema["properties"]["stories"]["items"]["required"]
+        assert {"recommendations", "pick_event", "pick_reason"} <= set(schema["required"])
         answer = Path(command[command.index("--output-last-message") + 1])
         answer.write_text(json.dumps(edition(article(), article(2))[0]))
         result = dict(type="item.completed", item=dict(type="web_search",
@@ -55,9 +121,14 @@ def verify_provider(root):
         return subprocess.CompletedProcess(command, 0, "\n".join(map(json.dumps, [*noise, result])))
 
     (root / "engineering.json").write_text(json.dumps(
-        dict(model="fixture", interests="compiler tools", sources="example.org")))
+        dict(model="fixture", collie_checkout=str(root), interests="compiler tools", sources="example.org")))
     with patch.object(eng.hq_legacy, "config_directory", return_value=root), \
             patch.object(subprocess, "run", side_effect=execute):
+        assert eng.collie_checkout() == ""
+        for file in ("src/client.rs", "android/AndroidManifest.xml"):
+            (root / file).parent.mkdir(exist_ok=True)
+            (root / file).touch()
+        assert eng.collie_checkout() == str(root)
         output, links = eng.research(["previous-event"], {}, date.today())
         assert len(output["stories"]) == 2 and links == {eng.canonical(article()["url"])}
     print("PASS search evidence, model selection, public context and structured output")
@@ -263,6 +334,7 @@ def renderer(root, binary, directory):
             if data.get("action") == "saved" and data.get("story") == 2:
                 raise ValueError("Story could not be saved. Reload to check its status.")
             result = super().request(data)
+            result["collie_checkout"] = "/work/collie"
             # Simulate a second edition published from another client.
             if data.get("action") == "saved" and data["value"] == 0:
                 with self.connect() as db:
@@ -273,9 +345,9 @@ def renderer(root, binary, directory):
             return result
 
     def research(*args):
-        return edition(article(), dict(article(2), topic="Career", title="What good delegation looks like",
-                                       author="Engineering Conversations", medium="Listen", duration="28 min",
-                                       summary="A staff engineer explains when to delegate a decision and how to set checkpoints without interrupting the work."))
+        output, links = featured()
+        output["recommendations"][0]["area"] = "Collie"
+        return output, links
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         server.root = root
@@ -296,6 +368,8 @@ def renderer(root, binary, directory):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         verify_provider(Path(tmp))
+        verify_recommendations(Path(tmp))
+        verify_dependencies(Path(tmp) / "dependencies")
         verify_upgrade(Path(tmp) / "upgrade")
         verify(Path(tmp) / "db")
         verify_relevance(Path(tmp) / "relevance")

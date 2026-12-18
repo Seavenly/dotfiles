@@ -209,8 +209,11 @@ pub(super) fn localize(server: &str, command: &mut Command) -> Result<()> {
         | ReviewTuicr(None)
         | ReviewAgent(None) => Ok(()),
         #[cfg(feature = "client")]
-        UploadFile { target: t, .. } => target(t),
-        Select(t, _)
+        UploadFile { target: t, .. } | Forward { target: t, .. } | Download { target: t, .. } => {
+            target(t)
+        }
+        Inspect { target: t, .. }
+        | Select(t, _)
         | Close(t)
         | CloseWithUndo(t)
         | Resize(t, ..)

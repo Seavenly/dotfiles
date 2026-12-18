@@ -170,6 +170,21 @@ impl Worker {
         )
     }
 
+    pub fn recovery_status(&self, agent: &str) -> Result<Pending<String>> {
+        #[derive(Deserialize)]
+        struct Check {
+            status: String,
+        }
+        let client = self.client_for(server_of(agent))?;
+        let agent = local(agent);
+        identifier(agent)?;
+        let path = format!("/v1/agents/{agent}/recovery");
+        request(client, move |client| {
+            let check: Check = get(client, &path, 1024)?;
+            Ok(check.status)
+        })
+    }
+
     pub fn cleanup_progress(&self, run: String) -> Result<Pending<Progress>> {
         let client = self.client_for(server_of(&run))?;
         let run = local(&run).to_owned();

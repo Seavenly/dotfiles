@@ -113,6 +113,24 @@ pub(crate) struct SshConnection {
 }
 
 impl SshConnection {
+    pub(crate) async fn preview(
+        &self,
+        port: u16,
+        peer: std::net::SocketAddr,
+    ) -> Result<impl AsyncRead + AsyncWrite + Unpin + Send + use<>> {
+        let channel = tokio::time::timeout(
+            Duration::from_secs(6),
+            self.handle.channel_open_direct_tcpip(
+                "127.0.0.1",
+                u32::from(port),
+                peer.ip().to_string(),
+                u32::from(peer.port()),
+            ),
+        )
+        .await??;
+        Ok(channel.into_stream())
+    }
+
     pub async fn open(&self) -> Result<impl AsyncRead + AsyncWrite + Unpin + Send + use<>> {
         let channel = self
             .handle
@@ -200,33 +218,81 @@ async fn authenticated(
     .context("SSH timed out. Check NetBird and the server address.")?
 }
 
+// Only an explicit connection check may request the current SSH user's HQ token.
+// Neither the command nor its path can be supplied by a setup code.
+#[cfg(any(target_os = "android", test))]
+async fn read_hq_token(ssh: &SshConnection) -> Result<String> {
+    use russh::ChannelMsg;
+    let mut channel = ssh.handle.channel_open_session().await?;
+    channel
+        .exec(true, r#"cat "$HOME/.local/state/collie-hq/token""#)
+        .await?;
+    channel.eof().await?;
+    let mut output = Vec::new();
+    let mut success = false;
+    while let Some(msg) = channel.wait().await {
+        match msg {
+            ChannelMsg::Data { data } => {
+                ensure!(
+                    output.len() + data.len() <= 66,
+                    "Unexpected HQ credential response"
+                );
+                output.extend_from_slice(&data);
+            }
+            ChannelMsg::ExitStatus { exit_status } => success = exit_status == 0,
+            ChannelMsg::Failure | ChannelMsg::ExitSignal { .. } => {
+                bail!("SSH refused the HQ credential check")
+            }
+            ChannelMsg::Close => break,
+            _ => {}
+        }
+    }
+    let token = std::str::from_utf8(&output).unwrap_or("").trim_end();
+    ensure!(
+        success && token.len() == 64 && token.bytes().all(|c| c.is_ascii_hexdigit()),
+        "Missing or invalid HQ credential"
+    );
+    Ok(token.to_owned())
+}
+
 #[cfg(any(target_os = "android", test))]
 pub(crate) fn verify_connection(
     profile: &SshProfile,
     identity: &Identity,
     hq: Option<(u16, &str)>,
-) -> Result<Option<HqForward>> {
-    tokio::runtime::Builder::new_current_thread()
+) -> Result<Option<(HqForward, String)>> {
+    let credentials = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
         .block_on(async {
-            let endpoint = connect(profile, identity)
+            let ssh = authenticated(profile, identity, &traffic::REX)
                 .await
                 .context("Check the SSH connection")?;
-            crate::backend::Backend::connect_endpoint(&endpoint)
+            crate::backend::Backend::connect_endpoint(&Endpoint::Ssh(ssh.clone()))
                 .await
                 .context("Check the Rex socket")?;
-            Ok::<_, anyhow::Error>(())
+            let Some((port, token)) = hq else {
+                return Ok::<_, anyhow::Error>(None)
+            };
+            let token = if token.is_empty() {
+                tokio::time::timeout(Duration::from_secs(6), read_hq_token(&ssh))
+                    .await
+                    .context("HQ credential check timed out")?
+                    .context("Couldn’t read HQ over SSH. Run collie-setup.py on the server or enter the HQ token manually.")?
+            } else {
+                token.to_owned()
+            };
+            Ok(Some((port, token)))
         })?;
-
-    let Some((port, token)) = hq else {
+    let Some((port, token)) = credentials else {
         return Ok(None);
     };
     let forward = HqForward::start(profile.clone(), identity.clone(), port)
         .context("Open the Collie HQ forward")?;
-    crate::hq::check_forwarded_attention(&forward.origin, token)
-        .context("Check the Collie HQ port and token")?;
-    Ok(Some(forward))
+    crate::hq::check_forwarded_attention(&forward.origin, &token).context(
+        "HQ did not respond with valid credentials. Check the service and port on this server.",
+    )?;
+    Ok(Some((forward, token)))
 }
 
 #[cfg(any(target_os = "android", test))]
@@ -801,9 +867,30 @@ mod tests {
         );
 
         assert!(verify_connection(&profile, &identity, None)?.is_none());
-        let forward = verify_connection(&profile, &identity, Some((port, token)))?
+        let (forward, _) = verify_connection(&profile, &identity, Some((port, token)))?
             .context("Missing checked HQ forward")?;
         crate::hq::check_forwarded_attention(&forward.origin, token)?;
+        let (automatic, fetched) = verify_connection(&profile, &identity, Some((port, "")))?
+            .context("Missing automatic HQ")?;
+        ensure!(fetched == token);
+        crate::hq::check_forwarded_attention(&automatic.origin, &fetched)?;
+        let path = std::env::var("COLLIE_TEST_HQ_CREDENTIAL")?;
+        for bad in ["", "unexpected", &"a".repeat(200), &"b".repeat(64)] {
+            std::fs::write(&path, bad)?;
+            let error = verify_connection(&profile, &identity, Some((port, "")))
+                .err()
+                .context("Accepted invalid automatic HQ")?;
+            ensure!(bad.is_empty() || !format!("{error:#}").contains(bad));
+        }
         Ok(())
     }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+pub(crate) async fn preview_fixture(socket: &str) -> Result<Endpoint> {
+    let mut profile: SshProfile = serde_json::from_str(&std::env::var("COLLIE_PREVIEW_PROFILE")?)?;
+    profile.socket = socket.to_owned();
+    let encoded = std::fs::read_to_string(std::env::var("COLLIE_PREVIEW_KEY")?)?;
+    let identity = Identity(Arc::new(russh::keys::decode_secret_key(&encoded, None)?));
+    connect(&profile, &identity).await
 }

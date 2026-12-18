@@ -139,7 +139,13 @@ fn edit(s: &mut State, id: Option<&str>, tx: &mut Tx) {
         Ok(cfg) => cfg,
         Err(err) => return error(s, err, tx),
     };
-    navigate(s, Page::Edit(id.map(str::to_owned)), "server-name", tx);
+    // Keep the keyboard down until a field is chosen.
+    let focus = if id.is_none() && s.connection_details.device.is_some() {
+        "server-paste"
+    } else {
+        "server-name"
+    };
+    navigate(s, Page::Edit(id.map(str::to_owned)), focus, tx);
     s.connection_details.form = Some(Box::new(form::Form::new(cfg)));
 }
 
@@ -152,6 +158,71 @@ pub(super) fn save(s: &mut State, tx: &mut Tx) {
         return;
     };
     let config = form.values(s.connection_details.device.is_some());
+    #[cfg(target_os = "android")]
+    if !s.demo && (id.is_none() || form.automatic()) {
+        if form.checking() {
+            return;
+        }
+        if !form.automatic()
+            && let Err(e) = config.validate()
+        {
+            error(s, e, tx);
+            return;
+        }
+        match crate::android_connection::check_server(s, &config) {
+            Ok(reply) => {
+                s.connection_details.error = None;
+                s.connection_details.form.as_mut().unwrap().pending = Some((config, reply));
+                tx.announce("Checking connection", rune::LiveRegion::Polite);
+            }
+            Err(e) => error(s, e, tx),
+        }
+        return;
+    }
+    finish_save(s, tx, id, config);
+}
+
+#[cfg(target_os = "android")]
+pub(super) fn poll_check(s: &mut State, tx: &mut Tx) -> bool {
+    let Page::Edit(id) = &s.connection_details.page else {
+        return false;
+    };
+    let id = id.clone();
+    let Some(form) = s.connection_details.form.as_mut() else {
+        return false;
+    };
+    let Some((mut config, reply)) = form.pending.take() else {
+        return false;
+    };
+    let result = match reply.try_recv() {
+        Ok(result) => result,
+        Err(std::sync::mpsc::TryRecvError::Empty) => {
+            form.pending = Some((config, reply));
+            return false;
+        }
+        Err(_) => Err(anyhow::anyhow!("Connection check stopped. Try again.")),
+    };
+    if form.values(true) != config {
+        error(
+            s,
+            anyhow::anyhow!("Settings changed. Save again to check them."),
+            tx,
+        );
+        return true;
+    }
+    match result {
+        Err(e) => error(s, e, tx),
+        Ok(verified) => {
+            if let Some((_forward, token)) = verified {
+                config.hq_token = token;
+            }
+            finish_save(s, tx, id, config);
+        }
+    }
+    true
+}
+
+fn finish_save(s: &mut State, tx: &mut Tx, id: Option<String>, config: servers::Config) {
     match servers::save(s, id.as_deref(), config) {
         Err(e) => error(s, e, tx),
         Ok(()) => {
@@ -491,6 +562,7 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
             }),
         Page::Edit(id) => {
             let rename = id.as_deref() == Some("");
+            let checking = view.form.as_deref().is_some_and(form::Form::checking);
             let heading = if rename {
                 "Rename"
             } else if id.is_some() {
@@ -503,7 +575,12 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
                 form::body(s, rename, touch),
                 Some(footer(
                     cancel(),
-                    primary_button("server-save", "Save", save),
+                    primary_button(
+                        "server-save",
+                        if checking { "Checking…" } else { "Save" },
+                        save,
+                    )
+                    .disabled(checking),
                 )),
             )
         }

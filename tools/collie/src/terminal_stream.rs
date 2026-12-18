@@ -36,28 +36,34 @@ impl TerminalStream {
         backend: &mut Backend,
         target: &Target,
     ) -> Result<Self> {
-        backend.attach(&target.session).await?;
-        let response = backend
-            .control
-            .call(
-                "data.connect",
-                json!({
-                    "session_id": target.session,
-                    "block_id": target.block,
-                    "data_ref_id": "terminal",
-                    "subprotocol": PROTOCOL,
-                }),
-            )
-            .await?;
-        let ticket = response["ticket"]
-            .as_str()
-            .context("Rex omitted the data ticket")?;
-        let ticket = URL_SAFE_NO_PAD
-            .decode(ticket)
-            .context("Invalid Rex data ticket")?;
-        ensure!(ticket.len() == 16, "Invalid Rex data ticket length");
+        // The WebSocket upgrade needs no ticket. Overlap it with the two
+        // control requests, but never send any data until both succeed.
+        let authorize = async {
+            backend.attach(&target.session).await?;
+            let response = backend
+                .control
+                .call(
+                    "data.connect",
+                    json!({
+                        "session_id": target.session,
+                        "block_id": target.block,
+                        "data_ref_id": "terminal",
+                        "subprotocol": PROTOCOL,
+                    }),
+                )
+                .await?;
+            let ticket = response["ticket"]
+                .as_str()
+                .context("Rex omitted the data ticket")?;
+            let ticket = URL_SAFE_NO_PAD
+                .decode(ticket)
+                .context("Invalid Rex data ticket")?;
+            ensure!(ticket.len() == 16, "Invalid Rex data ticket length");
+            Ok(ticket)
+        };
         tokio::time::timeout(Duration::from_secs(10), async {
-            let mut socket = connect_socket(endpoint, "/api/data", PROTOCOL).await?;
+            let (ticket, mut socket) =
+                tokio::try_join!(authorize, connect_socket(endpoint, "/api/data", PROTOCOL))?;
             let mut hello = vec![1];
             hello.extend(ticket);
             socket.send(Message::Binary(hello.into())).await?;

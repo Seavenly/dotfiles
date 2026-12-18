@@ -1523,6 +1523,7 @@ pub(super) fn can_input(s: &State) -> bool {
     !s.demo
         && !s.review.open
         && s.task_cleanup.is_none()
+        && s.rex_details.is_none()
         && s.archive_retention.is_none()
         && transport_ready(s)
 }

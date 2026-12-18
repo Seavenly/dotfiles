@@ -23,7 +23,13 @@ pub(super) struct Form {
     token_file: TextEdit,
     editing: bool,
     keep_token: bool,
+    auto_hq: bool,
+    #[cfg(target_os = "android")]
+    pub(super) pending: Option<(Config, crate::android_connection::CheckReply)>,
     copied: bool,
+    show_key: bool,
+    setup_notice: Option<&'static str>,
+    request: std::sync::Arc<()>,
 }
 
 impl Form {
@@ -35,6 +41,7 @@ impl Form {
         });
         Self {
             editing,
+            auto_hq: !editing,
             keep_token: !cfg.hq_port.is_empty(),
             name: TextEdit::new(cfg.name),
             host: TextEdit::new(cfg.host),
@@ -49,6 +56,18 @@ impl Form {
         }
     }
 
+    pub(super) fn checking(&self) -> bool {
+        #[cfg(target_os = "android")]
+        return self.pending.is_some();
+        #[cfg(not(target_os = "android"))]
+        false
+    }
+
+    #[cfg(target_os = "android")]
+    pub(super) fn automatic(&self) -> bool {
+        self.auto_hq
+    }
+
     pub(super) fn values(&self, android: bool) -> Config {
         let read = |edit: &TextEdit| edit.text.trim().to_owned();
         let mut cfg = Config {
@@ -61,6 +80,10 @@ impl Form {
             cfg.user = read(&self.user);
             cfg.port = read(&self.port);
             cfg.fingerprint = read(&self.fingerprint);
+            if self.auto_hq {
+                cfg.hq_port = "8765".into();
+                return cfg;
+            }
             cfg.hq_port = read(&self.hq_port);
             cfg.hq_token = read(&self.hq_token);
         } else {
@@ -90,7 +113,15 @@ pub(super) fn body(s: &State, rename: bool, touch: bool) -> El {
             .border(1., color(theme::QUIET))
             .focus_ring(1., -1., color(theme::LINK))
             .on_edit(move |s: &mut State| get(s.connection_details.form.get_or_insert_default()))
-            .on_input_change(|s: &mut State, _| s.connection_details.error = None);
+            .on_input_change(|s: &mut State, _| {
+                s.connection_details.error = None;
+                if let Some(form) = s.connection_details.form.as_mut() {
+                    form.request = Default::default();
+                    form.copied = false;
+                    form.setup_notice = None;
+                    form.show_key = false;
+                }
+            });
         if key == "server-token" {
             input = input.secure();
         }
@@ -104,14 +135,54 @@ pub(super) fn body(s: &State, rename: bool, touch: bool) -> El {
             .child(label(caption).w_full().wrap_anywhere())
             .child(input)
     };
-    let mut body = col().key("server-form").w_full().gap(10.).child(field(
-        "server-name",
-        "Server name",
-        &form.name,
-        |f| &mut f.name,
-    ));
+    let mut body = col().key("server-form").w_full().gap(10.);
+    body = body.child(field("server-name", "Server name", &form.name, |f| {
+        &mut f.name
+    }));
     if rename {
         return body;
+    }
+    if android && !form.editing {
+        body = body.child(
+            chrome_button("server-paste", "Paste setup code", false, paste)
+                .w_full()
+                .h(44.)
+                .border(1., color(theme::BORDER)),
+        );
+        if let Some(key) = servers::public_key(s) {
+            body = body.child(
+                chrome_button(
+                    "server-key",
+                    if form.copied {
+                        "Key copied"
+                    } else {
+                        "Copy SSH public key"
+                    },
+                    false,
+                    copy_key,
+                )
+                .w_full()
+                .h(44.)
+                .border(1., color(theme::BORDER)),
+            );
+            if form.show_key {
+                body = body.child(
+                    label(key)
+                        .key("server-public-key")
+                        .w_full()
+                        .wrap_anywhere()
+                        .selectable(true),
+                );
+            }
+        }
+        body = body.child(
+            label(
+                form.setup_notice
+                    .unwrap_or("Run collie-setup.py on the server or enter details below."),
+            )
+            .w_full()
+            .wrap_anywhere(),
+        );
     }
     if form.editing {
         let mut endpoint = vec![];
@@ -154,29 +225,6 @@ pub(super) fn body(s: &State, rename: bool, touch: bool) -> El {
                 &form.fingerprint,
                 |f| &mut f.fingerprint,
             ));
-        if let Some(key) = servers::public_key(s) {
-            body = body.child(
-                chrome_button(
-                    "server-key",
-                    if form.copied {
-                        "Key copied"
-                    } else {
-                        "Copy SSH public key"
-                    },
-                    false,
-                    move |s, tx| {
-                        tx.copy(&key);
-                        if let Some(f) = s.connection_details.form.as_mut() {
-                            f.copied = true;
-                        }
-                        tx.announce("Public key copied", rune::LiveRegion::Polite);
-                    },
-                )
-                .w_full()
-                .h(44.)
-                .border(1., color(theme::BORDER)),
-            );
-        }
     } else {
         body = body
             .child(field("server-host", "SSH host or alias", &form.host, |f| {
@@ -195,6 +243,20 @@ pub(super) fn body(s: &State, rename: bool, touch: bool) -> El {
             &form.socket,
             |f| &mut f.socket,
         ));
+    }
+    if android {
+        body = body
+            .child(divider())
+            .child(super::setup::hq_choice(form.auto_hq, |s, _| {
+                if let Some(f) = s.connection_details.form.as_mut() {
+                    f.auto_hq = !f.auto_hq;
+                    f.request = Default::default();
+                    s.connection_details.error = None;
+                }
+            }));
+        if form.auto_hq {
+            return body;
+        }
     }
     body = body.child(divider()).child(
         label("HQ is optional. Leave both fields blank for terminal access only.")
@@ -233,4 +295,71 @@ pub(super) fn body(s: &State, rename: bool, touch: bool) -> El {
             |f| &mut f.token_file,
         ))
     }
+}
+
+pub(super) fn copy_key(s: &mut State, tx: &mut rune::Tx) {
+    let Some(key) = servers::public_key(s) else {
+        return;
+    };
+    let Some(form) = s.connection_details.form.as_mut() else {
+        return;
+    };
+    s.connection_details.error = None;
+    form.copied = false;
+    form.show_key = true;
+    form.setup_notice = Some("Copying public key…");
+    form.request = Default::default();
+    let request = form.request.clone();
+    tx.copy_then(key, move |s: &mut State, result, tx| {
+        let Some(form) = s
+            .connection_details
+            .form
+            .as_mut()
+            .filter(|f| std::sync::Arc::ptr_eq(&f.request, &request))
+        else {
+            return;
+        };
+        form.copied = result.is_ok();
+        let message = if form.copied {
+            "Public key copied. Add it to the SSH account’s authorized_keys."
+        } else {
+            "Copy failed. Select the public key above to copy it manually."
+        };
+        form.setup_notice = Some(message);
+        tx.announce(message, rune::LiveRegion::Polite);
+    });
+}
+
+pub(super) fn paste(s: &mut State, tx: &mut rune::Tx) {
+    let Some(form) = s.connection_details.form.as_mut() else {
+        return;
+    };
+    form.request = Default::default();
+    let request = form.request.clone();
+    tx.read_clipboard(move |s: &mut State, content, tx| {
+        let Some(form) = s
+            .connection_details
+            .form
+            .as_mut()
+            .filter(|f| std::sync::Arc::ptr_eq(&f.request, &request))
+        else {
+            return;
+        };
+        match super::setup::parse(content.text()) {
+            Err(e) => manager::error(s, e, tx),
+            Ok(mut cfg) => {
+                let token = std::mem::take(&mut cfg.hq_token);
+                **form = Form::new(Some(cfg));
+                form.auto_hq = token.is_empty();
+                form.hq_token = TextEdit::new(token);
+                form.editing = false;
+                form.keep_token = false;
+                let message = "Check the host and fingerprint before saving.";
+                form.setup_notice = Some(message);
+                s.connection_details.error = None;
+                tx.announce(message, rune::LiveRegion::Polite);
+                tx.scroll_to_instant("server-form-scroll", 0., 0.);
+            }
+        }
+    });
 }
