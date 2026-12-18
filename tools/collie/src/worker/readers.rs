@@ -587,10 +587,24 @@ impl PreviewTask {
         output.send(Some((initial.epoch, Ok(frame.clone()))))?;
         let mut next_frame = Instant::now() + OUTPUT_FRAME_INTERVAL;
         let mut dirty = false;
+        let mut edge = None;
+        let mut edge_tick = Instant::now();
+        const EDGE_INTERVAL: Duration = Duration::from_millis(65);
         loop {
             tokio::select! {
                 event = backend.control.service_idle() => event?,
-                updated = HiddenOutput::visibility_change(activity) => hidden = updated,
+                updated = HiddenOutput::visibility_change(activity) => {
+                    hidden = updated;
+                    edge = None;
+                }
+                _ = tokio::time::sleep_until(edge_tick), if edge.is_some() => {
+                    if let Some(pointer) = &edge && screen.extend_drag(pointer, &frame) {
+                        dirty = true;
+                        edge_tick = Instant::now() + EDGE_INTERVAL;
+                    } else {
+                        edge = None;
+                    }
+                }
                 bytes = stream.read() => {
                     let bytes = bytes?;
                     if let Some(activity) = activity.as_mut()
@@ -609,6 +623,7 @@ impl PreviewTask {
                     if request.epoch != initial.epoch {
                         return Ok(PreviewEnd::Changed);
                     }
+                    edge = None;
                     let mut scrolled = false;
                     let previous_scroll = if last_request.scroll_reset != request.scroll_reset {
                         if let Some(row) = request.scroll_row {
@@ -656,12 +671,22 @@ impl PreviewTask {
                     if epoch == initial.epoch {
                         match action {
                             SelectionAction::Pointer(event) => {
+                                if let super::SelectionEvent::Drag(pointer) = &event {
+                                    if edge.is_none() {
+                                        edge_tick = Instant::now() + EDGE_INTERVAL;
+                                    }
+                                    edge = Some(pointer.clone());
+                                } else {
+                                    edge = None;
+                                }
                                 if screen.select(event).is_err() {
+                                    edge = None;
                                     screen.cancel_selection();
                                 }
                                 dirty = true;
                             }
                             SelectionAction::Copy(reply) => {
+                                edge = None;
                                 let result = screen.copy_selection().map_err(|error| format!("{error:#}"));
                                 if reply.send(result).is_ok() {
                                     wake();

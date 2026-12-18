@@ -263,8 +263,45 @@ pub struct WebLink {
 
 const CURRENT_TERMINAL_REPORT_URL: &str = "http://collie.localhost/report";
 
+/// IDs are local to Rex/HQ. Finder resolves them against connected servers
+/// and leaves the choice to the user, including when a server was cloned.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SessionLink<'a> {
+    Agent(&'a str),
+    Terminal(&'a str, &'a str),
+}
+
+impl<'a> SessionLink<'a> {
+    pub fn parse(url: &'a str) -> Option<Self> {
+        if let Some(id) = url.strip_prefix("collie://agent/") {
+            return (id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+                .then_some(Self::Agent(id));
+        }
+        let (session, block) = url.strip_prefix("collie://session/")?.split_once('/')?;
+        let uuid = |id: &str| id.len() == 36 && id.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() }
+        });
+        (uuid(session) && uuid(block)).then_some(Self::Terminal(session, block))
+    }
+
+    pub fn terminal_url(target: &Target) -> Option<String> {
+        let session = crate::server_id::local(&target.session).strip_prefix("session:")?;
+        let block = crate::server_id::local(&target.block).strip_prefix("block:")?;
+        let url = format!("collie://session/{session}/{block}");
+        SessionLink::parse(&url)?;
+        Some(url)
+    }
+}
+
 impl WebLink {
+    pub fn is_session(&self) -> bool {
+        SessionLink::parse(&self.url).is_some()
+    }
+
     fn parse(url: &str) -> Option<Self> {
+        if SessionLink::parse(url).is_some() {
+            return Some(Self { url: url.to_owned(), authority: "Collie session".into() });
+        }
         if url == CURRENT_TERMINAL_REPORT_URL || ReportLink::parse(url).is_some() {
             return Some(Self {
                 url: url.to_owned(),
@@ -337,13 +374,13 @@ impl WebLink {
     /// Whether the link can open outside Collie: a web page in the browser, a file in its
     /// default app. A task report stays private to Collie.
     pub fn opens_outside(&self) -> bool {
-        self.report_id().is_none() && !self.is_current_terminal_report()
+        self.report_id().is_none() && !self.is_current_terminal_report() && !self.is_session()
     }
 
     /// Whether a plain click opens the link inside Collie, as it does a task report or a
     /// file. A web link needs Command, so a plain click still starts a text selection.
     pub fn opens_on_click(&self) -> bool {
-        self.report_id().is_some() || self.is_current_terminal_report() || self.is_file()
+        self.report_id().is_some() || self.is_current_terminal_report() || self.is_file() || self.is_session()
     }
 
     /// Whether the link is a page on this machine: a task report, a file, or a page a
@@ -588,6 +625,32 @@ impl TerminalScreen {
             .as_mut()
             .expect("selection was initialized")
             .apply(&self.terminal, event)
+    }
+
+    /// Extend a held drag in local scrollback only. A stale pointer must never
+    /// scroll another screen, or keep a hidden terminal repainting indefinitely.
+    pub(crate) fn extend_drag(&mut self, pointer: &SelectionPointer, frame: &TerminalFrame) -> bool {
+        let Some(bar) = frame.scrollback else { return false };
+        if pointer.at.elapsed().as_secs() >= 10 || pointer.cell_height <= 0.
+            || !self.selection.as_ref().is_some_and(|s| s.dragging(&self.terminal))
+        {
+            return false;
+        }
+        let row = pointer.y / pointer.cell_height;
+        let end = f32::from(frame.height());
+        let distance = if row < 0.25 && bar.top > 0 {
+            row - 0.25
+        } else if row > end - 0.25 && bar.top < bar.end() {
+            row - end + 0.25
+        } else {
+            return false;
+        };
+        self.scroll((distance.signum() * distance.abs().ceil().min(5.)) as isize);
+        if self.select(SelectionEvent::Drag(pointer.clone())).is_err() {
+            self.cancel_selection();
+            return false;
+        }
+        true
     }
 
     pub fn cancel_selection(&mut self) -> bool {
@@ -918,7 +981,7 @@ fn text_links<'a>(
                 {
                     &[b"/"]
                 }
-                "c" => &[b"collie://report/"],
+                "c" => &[b"collie://report/", b"collie://agent/", b"collie://session/"],
                 "r" => &[b"rune-rex://report/"],
                 _ => continue,
             };
@@ -949,7 +1012,7 @@ fn text_links<'a>(
                     _ => break,
                 }
             }
-            if wraps && start + url.len() == length && ReportLink::parse(&url).is_none() {
+            if wraps && start + url.len() == length && ReportLink::parse(&url).is_none() && SessionLink::parse(&url).is_none() {
                 offset = length;
                 return None;
             }
@@ -1200,6 +1263,23 @@ mod tests {
             assert!(WebLink::parse(url).is_none(), "{url}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn session_links_are_internal_and_only_contain_local_ids() {
+        let id = "01a26ab1-691e-7695-bd5a-399161b94dfc";
+        let target = Target {
+            session: crate::server_id::qualify("mac", &format!("session:{id}")),
+            block: crate::server_id::qualify("mac", &format!("block:{id}")),
+        };
+        let url = SessionLink::terminal_url(&target).unwrap();
+        assert_eq!(url, format!("collie://session/{id}/{id}"));
+        for path in [url, format!("collie://agent/{}", "a".repeat(32))] {
+            let link = WebLink::parse(&path).unwrap();
+            assert!(link.opens_on_click() && !link.opens_outside());
+            assert!(WebLink::parse(&format!("{path}/extra")).is_none());
+        }
+        assert!(WebLink::parse("collie://session/../bad").is_none());
     }
 
     #[test]
@@ -1550,6 +1630,33 @@ mod tests {
             Some("https://fixture.test/edited".into())
         );
         assert!(!Arc::ptr_eq(&advanced.rows[2], &edited.rows[3]));
+        Ok(())
+    }
+
+    #[test]
+    fn held_drag_extends_into_history_and_stops_at_the_boundary_or_release() -> Result<()> {
+        let target = Target { session: "test".into(), block: "test".into() };
+        let mut screen = TerminalScreen::new(Terminal::new(TerminalOptions {
+            cols: 30, rows: 3, ..TerminalOptions::default()
+        })?, 0)?;
+        screen.feed(b"one\r\ntwo\r\nthree\r\nfour")?;
+        let mut pointer = SelectionPointer {
+            x: 29., y: 32., cell_width: 10., cell_height: 20.,
+            at: std::time::Instant::now(), rectangle: false, clicks: 1,
+        };
+        let frame = screen.frame(&target)?;
+        screen.select(SelectionEvent::Press(pointer.clone()))?;
+        assert!(!screen.extend_drag(&pointer, &frame));
+        pointer.x = 0.;
+        pointer.y = 0.;
+        screen.select(SelectionEvent::Drag(pointer.clone()))?;
+        assert!(screen.extend_drag(&pointer, &frame));
+        let older = screen.frame(&target)?;
+        assert!(screen.copy_selection()?.unwrap().contains("one"));
+        assert!(!screen.extend_drag(&pointer, &older));
+        screen.select(SelectionEvent::Release)?;
+        pointer.y = 60.;
+        assert!(!screen.extend_drag(&pointer, &older));
         Ok(())
     }
 

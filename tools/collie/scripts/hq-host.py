@@ -3816,7 +3816,7 @@ def serve(root, port):
         server.waits.start()
         server.engineering = hq_engineering.Service(
             lambda: open_db(root),
-            lambda *args: hq_engineering.research(*args, codex=executable("codex")),
+            lambda *args: hq_engineering.research(*args, codex=executable("codex"), rex_call=rex_call),
         )
         server.briefs = hq_brief.Service(lambda: open_db(root), lambda data: launch_agent(root, data), rex_call)
         server.briefs.start()

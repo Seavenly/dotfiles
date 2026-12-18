@@ -42,7 +42,7 @@ impl Visit {
 
     pub(crate) fn can_open(&self, s: &State) -> bool {
         can_open_on_client(s, self.terminal.target(), &self.link)
-            && (self.link.opens_outside() || context_menu::can_preview(s, &self.terminal))
+            && (self.link.is_session() || self.link.opens_outside() || context_menu::can_preview(s, &self.terminal))
     }
 
     pub(crate) fn address(&self) -> &str {
@@ -101,6 +101,10 @@ pub(super) fn open_default(
 ) -> bool {
     if !can_open_on_client(s, terminal.target(), link) || !terminal.current(s) {
         return false;
+    }
+    if link.is_session() {
+        crate::command_ui::finder::open_session(s, &link.url, tx);
+        return true;
     }
     if crate::rex_ui::web(s, terminal.target(), link, tx) {
         return true;

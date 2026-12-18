@@ -215,12 +215,12 @@ fn task_actions(s: &State, target: &Target, height: f32) -> [Option<El>; 4] {
         )
     });
     // A reference to paste to another agent, which `collie-hq session` expands.
-    let reference = agent.is_some().then(|| {
+    let reference = super::session_ref::label(agent.is_some(), target).map(|title| {
         let target = target.clone();
         let owner = agent.clone();
         menu_item(
             "copy-session-reference",
-            "Copy session reference",
+            title,
             false,
             move |s, tx| {
                 if task_is_current(s, &target, owner.as_deref()) {

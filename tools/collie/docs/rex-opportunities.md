@@ -4,6 +4,8 @@
 
 **Remote web previews were the first priority.** When an agent starts a development server on a remote machine, tap its localhost link in Collie and try the result on your phone. That closes the gap between an agent saying “done” and you deciding whether the change works. A static task report is still useful for a write-up.
 
+See the [desktop and mobile client audit](rex-client-audit.md) for the follow-up on shared workflows.
+
 ## Implementation follow-up
 
 Collie 0.2.240 adds [Terminal details and previews](../README.md#inspect-a-remote-terminal).

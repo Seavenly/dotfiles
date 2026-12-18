@@ -27,6 +27,7 @@ impl Retry {
             &s.compact_drafts
         };
         self.epoch == s.snapshot.connection_epoch
+            && !super::attaching(s, &self.dest.target)
             && (self.dest.valid)(s, &self.dest.target)
             && (self.dest.review
                 || (super::super::can_input(s)

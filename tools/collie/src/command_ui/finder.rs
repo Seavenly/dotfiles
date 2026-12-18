@@ -571,6 +571,25 @@ fn server_name<'a>(s: &'a State, tab: &Tab<'_>) -> Option<&'a str> {
 }
 
 fn rank(entry: Entry<'_>, archive: &Archive, query: &str, words: &[&str], server: Option<&str>) -> Option<Rank> {
+    use collie::{server_id::local, terminal_screen::SessionLink};
+    // A copied reference ends in the link. Ignore names and shell commands in it.
+    if let Some(url) = words.last().filter(|word| word.starts_with("collie://")) {
+        let matches = match SessionLink::parse(url)? {
+            SessionLink::Agent(id) => {
+                let agent = match entry {
+                    Entry::Open(tab) => tab.agent?,
+                    Entry::Archived(_, agent, _) => agent,
+                };
+                local(&agent.id).eq_ignore_ascii_case(id)
+            }
+            SessionLink::Terminal(session, block) => {
+                let Entry::Open(tab) = entry else { return None };
+                local(&tab.space.session_id).strip_prefix("session:") == Some(session)
+                    && local(&tab.block.block_id).strip_prefix("block:") == Some(block)
+            }
+        };
+        return matches.then_some((false, false, 0, 0, 0, Reverse(None)));
+    }
     let (folder, space, provider, subject, note, stage, archived_at) = match entry {
         Entry::Open(tab) => (
             tab.folder(),
@@ -713,6 +732,14 @@ fn matches<'a>(s: &'a State, catalog: &'a Catalog<'a>, finder: &Finder) -> Vec<E
         .collect();
     matches.sort_by_key(|(rank, _)| *rank);
     matches.into_iter().map(|(_, entry)| entry).collect()
+}
+
+pub(crate) fn open_session(s: &mut State, url: &str, tx: &mut Tx) {
+    open(s, tx, None, SearchOrigin::Rune(None));
+    if let Some(finder) = &mut s.command.finder {
+        finder.query = TextEdit::new(url);
+        query_changed(s, tx);
+    }
 }
 
 fn query_changed(s: &mut State, tx: &mut Tx) {

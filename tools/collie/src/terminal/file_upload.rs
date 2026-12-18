@@ -7,7 +7,12 @@ use super::{TerminalVisit, input_target};
 
 #[derive(Default)]
 pub(crate) struct Upload {
+    target: Option<Target>,
     pending: Option<oneshot::Receiver<Result<(), String>>>,
+}
+
+pub(super) fn pending_for(s: &State, target: &Target) -> bool {
+    s.file_upload.target.as_ref() == Some(target)
 }
 
 pub(crate) fn uploading(s: &State) -> bool {
@@ -49,13 +54,14 @@ pub(crate) fn pick(s: &mut State, tx: &mut Tx) {
 pub(super) fn upload(s: &mut State, target: Target, file: FileHandle, tx: &mut Tx) -> bool {
     let (reply, pending) = oneshot::channel();
     if !s.send(Command::UploadFile {
-        target,
+        target: target.clone(),
         selection: s.snapshot.selection_ack,
         file,
         reply,
     }) {
         return false;
     }
+    s.file_upload.target = Some(target);
     s.file_upload.pending = Some(pending);
     tx.focus_when_shown("terminal", false);
     true
@@ -72,6 +78,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             Err("The upload stopped before Rex confirmed the file.".into())
         }
     };
+    s.file_upload.target = None;
     s.file_upload.pending = None;
     let message = match result {
         Ok(()) => "File uploaded. Rex pasted its path into the terminal.".into(),
@@ -79,4 +86,33 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     };
     navigation::set_feedback(s, message, tx);
     true
+}
+
+#[test]
+fn upload_blocks_only_its_own_composer_until_acknowledged() {
+    use super::composer::attaching;
+    let mut rt = rune::Runtime::new(
+        crate::init(),
+        |_, _| rune::el(),
+        (390., 680.),
+        rune::Env::new(true, 1.),
+    );
+    let target = Target {
+        session: "test".into(),
+        block: "block".into(),
+    };
+    let other = Target {
+        session: "other".into(),
+        ..target.clone()
+    };
+    rt.update(|s, tx| {
+        let (reply, pending) = oneshot::channel();
+        s.file_upload.target = Some(target.clone());
+        s.file_upload.pending = Some(pending);
+        assert!(attaching(s, &target));
+        assert!(!attaching(s, &other));
+        reply.send(Ok(())).unwrap();
+        assert!(poll(s, tx));
+        assert!(!attaching(s, &target));
+    });
 }

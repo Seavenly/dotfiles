@@ -13011,10 +13011,7 @@ fn prove_task_links(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     ensure!(
         clipboard.text().is_some_and(|text| text.as_str()
-            == format!(
-                "Collie session \"{}\"\ncollie-hq session {}",
-                agent.title, agent.id
-            )),
+            == crate::command_ui::session_ref::text(&agent)),
         "Y on an agent row should copy its session reference, got {:?}",
         clipboard.text()
     );

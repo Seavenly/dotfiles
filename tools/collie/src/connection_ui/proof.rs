@@ -87,6 +87,22 @@ fn desktop(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         == Some(&format!("finder-context/{id}"))
         && el.text.as_deref().is_some_and(|t| t.starts_with("Mac · "))));
     tap(rt, "finder-close")?;
+    let before = rt.state.snapshot.sessions.clone();
+    let mut sessions = before.to_vec();
+    let mac = sessions.last_mut().unwrap();
+    let uuid = "01a26ab1-691e-7695-bd5a-399161b94dfc";
+    mac.session_id = collie::server_id::qualify("mac", &format!("session:{uuid}"));
+    let block = collie::server_id::qualify("mac", &format!("block:{uuid}"));
+    mac.blocks[0].block_id = block.clone();
+    rt.update(|s, tx| {
+        s.snapshot.sessions = sessions.into();
+        crate::command_ui::finder::open_session(s, &format!("collie://session/{uuid}/{uuid}"), tx);
+    });
+    step(rt);
+    visible_controls(rt, &[&format!("finder-result/{block}")])?;
+    tap(rt, "finder-close")?;
+    rt.update(|s, _| s.snapshot.sessions = before);
+    step(rt);
     return_on(rt, "connection-details")?;
     screenshot(rt, &dir.join("servers-desktop.png"))?;
     visible_controls(
@@ -269,6 +285,26 @@ fn mobile(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "connection-details")?;
     rt.update(|s, _| super::preview_device_actions(s));
     step(rt);
+    rt.set_viewport((390., 840.), 1.);
+    let mut stops = Vec::new();
+    rt.update(|s, _| {
+        for (i, session) in s.snapshot.sessions.iter().take(2).enumerate() {
+            let target = collie::backend::Target {
+                session: session.session_id.clone(),
+                block: session.blocks[0].block_id.clone(),
+            };
+            let (lease, closed) = collie::worker::forward::Lease::channel(41000 + i as u16);
+            s.kept_previews.push(crate::rex_ui::Preview::new(target, 3000, lease));
+            stops.push(closed);
+        }
+    });
+    step(rt);
+    rt.update(|_, tx| tx.scroll_to_instant("server-directory-scroll", 0., 9999.));
+    step(rt);
+    screenshot(rt, &dir.join("servers-previews.png"))?;
+    visible_controls(rt, &["preview-open-41000", "preview-stop-41001", "preview-stop-all"])?;
+    tap(rt, "preview-stop-all")?;
+    ensure!(stops.iter_mut().all(|rx| matches!(rx.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Closed))));
     for width in [390., 256., 195.] {
         rt.set_viewport((width, 840.), 1.);
         step(rt);

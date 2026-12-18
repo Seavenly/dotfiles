@@ -25,6 +25,10 @@ impl Paste {
     }
 }
 
+pub(super) fn pending_for(s: &State, target: &collie::backend::Target) -> bool {
+    s.clipboard_image.pending.as_ref().is_some_and(|pending| pending.visit.target() == target)
+}
+
 pub(crate) fn uploading_here(s: &State) -> bool {
     !s.epic.open
         && !s.show_notifications

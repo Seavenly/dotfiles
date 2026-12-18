@@ -84,6 +84,10 @@ def verify_dependencies(root):
         for url, first, second in (
             ("https://www.superlogical.com/rex/changelog?platform=server",
              "rex-server-1.0.1", "rex-server-1.0.2-preview.3"),
+            ("https://www.superlogical.com/rex/changelog?platform=ios",
+             "rex-ios-1.0.2", "rex-ios-1.0.3"),
+            ("https://www.superlogical.com/rex/changelog?platform=mac",
+             "rex-mac-1.0.0", "rex-mac-1.0.1"),
             ("https://github.com/anomalyco/rune/blob/dev/CHANGELOG.md", "rune-pr-120", "rune-pr-121"),
         ):
             entry = dict(article(), event=first, title=first, url=url)
@@ -103,6 +107,10 @@ def verify_provider(root):
         assert "--search" in command and "--ephemeral" in command and "read-only" in command
         assert "--ignore-user-config" in command and "shell_tool" in command
         assert "superlogical.com/rex/changelog" in input and "github.com/anomalyco/rune" in input
+        for required in ("?platform=mac", "?platform=ios", "?platform=windows", "Prefer stable",
+                         "dev commits and merged PRs", "bootstrap.sh", "avoid duplicate"):
+            assert required in input, required
+        assert "Host Rex Server 1.0.1" in input and "b" * 40 in input
         assert str(root) not in input
         assert "model" in input and "AI news" in input and "previous-event" in input
         assert "compiler tools" in input and "example.org" in input
@@ -129,7 +137,11 @@ def verify_provider(root):
             (root / file).parent.mkdir(exist_ok=True)
             (root / file).touch()
         assert eng.collie_checkout() == str(root)
-        output, links = eng.research(["previous-event"], {}, date.today())
+        assert "unknown" in eng.dependency_context(lambda *_: {"rex_version": "1.0.1 extra"})
+        (root / "scripts").mkdir(exist_ok=True)
+        (root / "scripts/bootstrap.sh").write_text("revision=" + "b" * 40 + "\n")
+        output, links = eng.research(["previous-event"], {}, date.today(),
+                                     rex_call=lambda *_: {"rex_version": "1.0.1"})
         assert len(output["stories"]) == 2 and links == {eng.canonical(article()["url"])}
     print("PASS search evidence, model selection, public context and structured output")
 

@@ -357,7 +357,14 @@ installations use `--socket` or `--host-key` with an absolute socket path or
 the server’s Ed25519 public key file. The helper needs Python 3.9+, OpenSSH
 and, for automatic discovery, NetBird and Rex on PATH. HQ needs Python 3.10+.
 
-Transfer the line over a trusted channel. Choose **Paste setup code**,
+For a nearby phone, add `--qr` to the command on a trusted screen. The
+optional Python package `segno` draws the code locally. With uv, run
+`uv run --no-project --with segno python scripts/collie-setup.py --qr`.
+Scan with a phone QR reader, copy the decoded text and use **Paste setup code**.
+The QR includes server details and the public fingerprint. Keep it private.
+It cannot be combined with `--include-hq`. Verify the host before connecting.
+
+For plain text, transfer the line over a trusted channel. Choose **Paste setup code**,
 verify the host and fingerprint against the trusted server and tap **Save**
 (**Connect** on first launch). Pasting replaces the draft, including any
 HQ token. It never saves or initiates a connection. Existing saved endpoints

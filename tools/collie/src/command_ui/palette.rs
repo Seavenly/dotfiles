@@ -788,10 +788,10 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
         if let Some(target) = s.snapshot.selected.as_ref()
             && terminal_for(s, target).is_some()
         {
-            if s.active_terminal_agent(target).is_some() {
+            if let Some(title) = super::session_ref::label(s.active_terminal_agent(target).is_some(), target) {
                 commands.push(command(
                     "copy-session-reference",
-                    "Copy session reference",
+                    title,
                     "copy share session reference agent task link id",
                     |s, tx| {
                         if let Some(target) = s.snapshot.selected.clone() {

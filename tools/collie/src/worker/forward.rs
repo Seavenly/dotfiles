@@ -19,6 +19,17 @@ pub struct Lease {
     _close: oneshot::Sender<()>,
 }
 
+impl Lease {
+    pub fn channel(port: u16) -> (Self, oneshot::Receiver<()>) {
+        let (stop, closed) = oneshot::channel();
+        (Self { port, _close: stop }, closed)
+    }
+
+    pub fn active(&self) -> bool {
+        !self._close.is_closed()
+    }
+}
+
 enum Destination {
     #[cfg(feature = "android-client")]
     Android(crate::android_ssh::SshConnection, u16),
@@ -159,17 +170,11 @@ pub(super) async fn run(
         wake();
         return;
     };
-    let (stop, mut closed) = oneshot::channel();
     let Ok(addr) = listener.local_addr() else {
         return;
     };
-    if reply
-        .send(Ok(Lease {
-            port: addr.port(),
-            _close: stop,
-        }))
-        .is_err()
-    {
+    let (lease, mut closed) = Lease::channel(addr.port());
+    if reply.send(Ok(lease)).is_err() {
         return;
     }
     wake();

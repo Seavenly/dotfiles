@@ -30,6 +30,10 @@ pub(crate) fn drafts_mut(s: &mut State, review: bool) -> &mut HashMap<Target, Te
     }
 }
 
+pub(crate) fn attaching(s: &State, target: &Target) -> bool {
+    super::file_upload::pending_for(s, target) || super::clipboard_image::pending_for(s, target)
+}
+
 pub(crate) fn sending(s: &State, review: bool, target: &Target) -> bool {
     s.compact_submissions
         .iter()
@@ -69,7 +73,7 @@ pub(crate) fn submit(s: &mut State, dest: Destination, tx: &mut Tx) {
     if s.retry_send.is_some() || !(dest.valid)(s, target) {
         return;
     }
-    if sending(s, review, target) {
+    if attaching(s, target) || sending(s, review, target) {
         return;
     }
     let text = drafts_mut(s, review)

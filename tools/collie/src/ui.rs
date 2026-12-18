@@ -2540,7 +2540,8 @@ pub(crate) fn compact_composer(
             tx.focus_when_shown(input_key, false);
         }
     };
-    let sending = !ready && terminal::composer::sending(s, review, target);
+    let attaching = !ready && terminal::composer::attaching(s, target);
+    let sending = attaching || (!ready && terminal::composer::sending(s, review, target));
     let retry = terminal::composer::retry_needed(s, review, target);
     let empty = draft.text.is_empty() && !draft.is_composing();
     // The smallest split panes can leave a one-character-wide text box
@@ -2554,6 +2555,8 @@ pub(crate) fn compact_composer(
         "Send question"
     } else if sending && compact_actions {
         "…"
+    } else if attaching {
+        "Attaching"
     } else if sending {
         "Sending"
     } else if retry {
@@ -2589,7 +2592,7 @@ pub(crate) fn compact_composer(
         send
     };
     let send = if icons {
-        let name = if retry { "Retry unconfirmed send" } else if sending { "Sending to terminal" }
+        let name = if attaching { "Waiting for attachment" } else if retry { "Retry unconfirmed send" } else if sending { "Sending to terminal" }
             else if empty && !expanded { "Enter in terminal" } else { "Send draft" };
         let icon = if sending || retry {
             text(if sending { "…" } else { "↻" })

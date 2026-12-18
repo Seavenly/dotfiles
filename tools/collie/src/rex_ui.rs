@@ -97,7 +97,113 @@ use collie::worker::forward;
 struct Web {
     link: Option<(u16, String)>,
     pending: Option<oneshot::Receiver<Result<forward::Lease, String>>>,
+    port: u16,
     lease: Option<forward::Lease>,
+}
+
+pub(super) struct Preview {
+    target: Target,
+    remote: u16,
+    lease: forward::Lease,
+}
+
+impl Preview {
+    pub(crate) fn new(target: Target, remote: u16, lease: forward::Lease) -> Self {
+        Self {
+            target,
+            remote,
+            lease,
+        }
+    }
+
+    fn matches(&self, target: &Target, port: u16) -> bool {
+        self.target == *target && self.remote == port && self.lease.active()
+    }
+}
+
+fn keep(s: &mut State, tx: &mut Tx) {
+    let Some(dialog) = &mut s.rex_details else {
+        return;
+    };
+    let Some(lease) = dialog.web.lease.take() else {
+        return;
+    };
+    if lease.active() {
+        s.kept_previews
+            .push(Preview::new(dialog.target.clone(), dialog.web.port, lease));
+    }
+    close(s, tx);
+}
+
+fn stop(s: &mut State, local: u16) {
+    s.kept_previews.retain(|p| p.lease.port != local);
+}
+
+pub(crate) fn active_previews(s: &State, touch: bool) -> Option<El> {
+    if s.kept_previews.is_empty() {
+        return None;
+    }
+    let mut list = col()
+        .key("active-previews")
+        .w_full()
+        .gap(8.)
+        .child(divider())
+        .child(label("Web previews"));
+    for preview in &s.kept_previews {
+        let host = crate::servers::name(s, collie::server_id::server_of(&preview.target.session))
+            .unwrap_or("Rex");
+        let local = preview.lease.port;
+        let height = if touch { 44. } else { 30. };
+        list = list
+            .child(line(format!(
+                "{host} · port {} → localhost:{local}",
+                preview.remote
+            )))
+            .child(
+                row()
+                    .w_full()
+                    .justify_between()
+                    .child(
+                        chrome_button(
+                            &format!("preview-open-{local}"),
+                            "Open",
+                            false,
+                            move |s, tx| {
+                                if s.kept_previews
+                                    .iter()
+                                    .any(|p| p.lease.port == local && p.lease.active())
+                                    && tx.open_url(&format!("http://127.0.0.1:{local}/")).is_err()
+                                {
+                                    crate::command_ui::navigation::set_feedback(
+                                        s,
+                                        "Could not open the browser.".into(),
+                                        tx,
+                                    );
+                                }
+                            },
+                        )
+                        .h(height),
+                    )
+                    .child(
+                        chrome_button(
+                            &format!("preview-stop-{local}"),
+                            "Stop",
+                            false,
+                            move |s, _| stop(s, local),
+                        )
+                        .h(height),
+                    ),
+            );
+    }
+    if s.kept_previews.len() > 1 {
+        list = list.child(
+            chrome_button("preview-stop-all", "Stop all previews", false, |s, _| {
+                s.kept_previews.clear()
+            })
+            .h(if touch { 44. } else { 30. }),
+        );
+    }
+    Some(list)
 }
 
 fn route(url: &str) -> Option<(u16, String)> {
@@ -140,6 +246,27 @@ fn start(s: &mut State, port: u16, tx: &mut Tx) {
     if dialog.web.pending.is_some() || dialog.web.lease.is_some() {
         return;
     }
+    if let Some(existing) = s
+        .kept_previews
+        .iter()
+        .find(|p| p.matches(&dialog.target, port))
+    {
+        let suffix = dialog
+            .web
+            .link
+            .as_ref()
+            .map_or("/", |(_, path)| path.as_str());
+        if tx
+            .open_url(&format!(
+                "http://127.0.0.1:{}{}",
+                existing.lease.port, suffix
+            ))
+            .is_err()
+        {
+            s.rex_details.as_mut().unwrap().error = Some("Could not open the browser.".into());
+        }
+        return;
+    }
     let target = dialog.target.clone();
     let Ok(config) = crate::servers::config(s, collie::server_id::server_of(&target.session))
     else {
@@ -169,6 +296,7 @@ fn start(s: &mut State, port: u16, tx: &mut Tx) {
     }) {
         let dialog = s.rex_details.as_mut().unwrap();
         dialog.error = None;
+        dialog.web.port = port;
         dialog.web.pending = Some(pending);
     }
 }
@@ -244,6 +372,20 @@ fn close(s: &mut State, tx: &mut Tx) {
 }
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let count = s.kept_previews.len();
+    s.kept_previews.retain(|p| {
+        p.lease.active()
+            && s.snapshot.sessions.iter().any(|session| {
+                session.session_id == p.target.session
+                    && session
+                        .blocks
+                        .iter()
+                        .any(|block| block.block_id == p.target.block)
+            })
+    });
+    if count != s.kept_previews.len() {
+        return true;
+    }
     if s.rex_cache
         .as_ref()
         .is_some_and(|c| c.epoch != s.snapshot.connection_epoch)
@@ -253,6 +395,16 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(dialog) = &mut s.rex_details else {
         return false;
     };
+    if dialog
+        .web
+        .lease
+        .as_ref()
+        .is_some_and(|lease| !lease.active())
+    {
+        dialog.web.lease = None;
+        dialog.error = Some("Preview disconnected. Open it again to reconnect.".into());
+        return true;
+    }
     if dialog.epoch != s.snapshot.connection_epoch
         || !matches!(s.snapshot.connection, collie::worker::Connection::Online(_))
         || (dialog.file.is_none()
@@ -498,9 +650,9 @@ pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
                 }
                 if let Some(lease) = &dialog.web.lease {
                     body = body.child(line(format!(
-                        "Forwarding on 127.0.0.1:{}. Close this dialog to stop sharing.",
+                        "Forwarding on 127.0.0.1:{}. Other apps on this device can reach it. Manage kept previews in Servers.",
                         lease.port
-                    )));
+                    ))).child(chrome_button("rex-keep","Keep open",false,keep).h(height));
                 } else if dialog.web.pending.is_some() {
                     body = body.child(line("Opening a private SSH connection…"));
                 } else {
@@ -522,23 +674,40 @@ pub(super) fn view(s: &State, bounds @ [_, _, w, h]: [f32; 4], touch: bool) -> O
                         } else {
                             &item.process
                         };
+                        let active = s.kept_previews.iter().find(|p| p.matches(target, port));
                         body = body
                             .child(line(format!("{name} · 127.0.0.1:{port}")))
                             .child(
                                 chrome_button(
                                     &format!("rex-forward-{port}"),
-                                    "Open in browser",
+                                    if active.is_some() {
+                                        "Reopen in browser"
+                                    } else {
+                                        "Open in browser"
+                                    },
                                     false,
                                     move |s, tx| start(s, port, tx),
                                 )
                                 .h(height),
                             );
+                        if let Some(active) = active {
+                            let local = active.lease.port;
+                            body = body.child(
+                                chrome_button(
+                                    &format!("rex-stop-{port}"),
+                                    "Stop preview",
+                                    false,
+                                    move |s, _| stop(s, local),
+                                )
+                                .h(height),
+                            );
+                        }
                     }
                     body = body.child(
                         label(if crate::reports::local_files(s, &target.session) {
                             "Only open HTTP services you trust."
                         } else {
-                            "Open trusted HTTP services only. Close this dialog to stop forwarding."
+                            "Open trusted HTTP services only. Kept previews stay available until stopped or disconnected."
                         })
                         .wrap(),
                     );

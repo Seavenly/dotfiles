@@ -545,7 +545,7 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
     let (heading, body, actions) = match &view.page {
         Page::List => (
             "Servers",
-            directory(&servers, narrow, touch),
+            directory(&servers, narrow, touch).children(crate::rex_ui::active_previews(s,touch)),
             Some(footer(
                 chrome_button("server-settings-home", "Settings", false, home).h(control),
                 primary_button(

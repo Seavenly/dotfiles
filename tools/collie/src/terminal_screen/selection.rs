@@ -53,6 +53,10 @@ impl SelectionGesture {
         })
     }
 
+    pub(super) fn dragging(&self, terminal: &Terminal) -> bool {
+        self.active.is_some() && self.active == terminal.active_screen().ok()
+    }
+
     pub fn apply(&mut self, terminal: &Terminal, event: SelectionEvent) -> Result<()> {
         match event {
             SelectionEvent::Cancel => self.clear(terminal)?,

@@ -115,6 +115,10 @@ fn items(
 
 fn link_items(mut menu: PopupMenu, link: &WebLink, preview: bool, local_files: bool) -> PopupMenu {
     menu = menu.separator();
+    if link.is_session() {
+        return menu.item(PopupItem::new("find-session", "Find session"))
+            .item(PopupItem::new("copy-link", "Copy link address"));
+    }
     if link.is_file() && !local_files {
         return menu
             .item(PopupItem::new("rex-file", "Preview from Rex…"))
@@ -152,6 +156,10 @@ fn link_action(
     link: Option<WebLink>,
     tx: &mut Tx,
 ) -> Result<(), String> {
+    if action == Some("find-session") && let Some(link) = &link && link.is_session() {
+        crate::command_ui::finder::open_session(s, &link.url, tx);
+        return Ok(());
+    }
     if action == Some("open-link")
         && let Some(link) = &link
         && crate::rex_ui::web(s, target, link, tx)
@@ -197,6 +205,10 @@ pub(super) fn open_in_collie(
     tx: &mut Tx,
 ) {
     if !terminal.current(s) || !can_preview(s, terminal) || !super::links::can_open_on_client(s, terminal.target(), link) {
+        return;
+    }
+    if link.is_session() {
+        crate::command_ui::finder::open_session(s, &link.url, tx);
         return;
     }
     if link.is_file() && !crate::reports::local_files(s, &terminal.target().session) {

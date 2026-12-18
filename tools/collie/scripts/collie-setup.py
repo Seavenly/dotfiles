@@ -107,7 +107,15 @@ def main():
     mode.add_argument("--include-hq", action="store_true", help="legacy only: print a secret token for private transfer")
     p.add_argument("--hq-port", type=int, default=8765)
     p.add_argument("--hq-token-file", type=Path, default=DEFAULT_TOKEN)
+    p.add_argument("--qr", action="store_true", help="display the non-secret setup code as a QR in the terminal")
     a = p.parse_args()
+    if a.qr:
+        if a.include_hq:
+            p.error("QR setup cannot include private HQ credentials.")
+        try:
+            import segno
+        except ImportError:
+            p.error("QR display requires the optional segno package. Omit --qr for plain text.")
     host = a.host or netbird_host()
     if not host or not re.fullmatch(r"[a-zA-Z0-9._:][a-zA-Z0-9._:-]{0,252}", host):
         p.error("Pass --host with the SSH address reachable from your phone.")
@@ -139,7 +147,11 @@ def main():
             p.error("Invalid HQ token file.")
         print("Private setup code contains the HQ token. Keep out of chat and logs.", file=sys.stderr)
         data.update(hq_port=a.hq_port, hq_token=token)
-    print("collie-v1:" + json.dumps(data, separators=(",", ":")))
+    code = "collie-v1:" + json.dumps(data, separators=(",", ":"))
+    if a.qr:
+        segno.make_qr(code, error="m").terminal(compact=True)
+    else:
+        print(code)
 
 
 if __name__ == "__main__":

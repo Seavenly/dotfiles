@@ -87,6 +87,17 @@ class Setup(unittest.TestCase):
         self.addCleanup(service.shutdown)
         Thread(target=service.serve_forever, args=(.02,), daemon=True).start()
 
+    def test_qr(self):
+        self.start_hq()
+        self.generate("--qr", "--include-hq", fail=True)
+        (self.root / "segno.py").write_text(
+            "def make_qr(code, error):\n"
+            "    class QR:\n"
+            "        def terminal(self, compact): print(code)\n"
+            "    return QR()\n")
+        self.env["PYTHONPATH"] = str(self.root)
+        self.assertEqual(self.generate("--qr"), self.generate())
+
     def test_private_opt_in(self):
         self.start_hq()
         data = self.generate("--host", "studio", "--port", "2222", "--include-hq")

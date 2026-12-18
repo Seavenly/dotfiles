@@ -956,6 +956,15 @@ supported link on the current terminal screen, including in scrollback.
 Open a task report link from the linked agent terminal to read it within
 Review. Ordinary web links still open in the Browser in Command.
 
+### Share a session
+
+Use **Copy session reference** for an agent or **Copy session link** for a
+shell. Open the link inside Collie or paste it into Finder on another device
+connected to that server. Pick the matching task or shell. Resumable archived
+agents can also appear. A link carries IDs only and grants no access. Run the
+reference's HQ command on the originating server. These links work inside
+Collie and have no operating-system URL registration.
+
 ### Inspect a remote terminal
 
 Choose **⋯ → Terminal details** in Command. Collie asks the selected Rex
@@ -972,6 +981,12 @@ Collie rechecks the listener, binds a private local port and forwards it over
 SSH. The system browser handles scripts and WebSockets. Return to Collie and
 choose **Stop** to release the port. Closing the dialog or losing the Rex
 connection also stops forwarding. Closing just the browser tab does not.
+
+Choose **Keep open** to return to work with the preview running. **Servers**
+then lists each server, remote port and local address. **Open** opens the
+root page. Reopen the original terminal link to revisit its path. Use
+**Stop** on one entry or **Stop all previews**. Kept previews expire when
+their terminal disappears, the connection drops or Collie exits.
 
 Only forward trusted HTTP apps. Other software on the device can connect
 to the loopback port while it is open. The first version requires an explicit
@@ -2091,10 +2106,12 @@ directory picker.
 }
 ```
 
-Every manual edition asks Codex to check [Rex releases](https://www.superlogical.com/rex/changelog),
+Every manual edition asks Codex to check stable [Rex releases](https://www.superlogical.com/rex/changelog) across server and client feeds,
 the [server API](https://www.superlogical.com/rex/docs/reference/api), and
 [Rune changes](https://github.com/anomalyco/rune/blob/dev/CHANGELOG.md) including
-merged PRs. Include a change only when it offers a concrete opportunity or
+dev commits and merged PRs even without a stable tag. HQ supplies the
+Rex server version and Rune pin when available. The [client audit](docs/rex-client-audit.md)
+maps ideas to existing controls. Include a change only when it offers a concrete opportunity or
 compatibility concern. Rolling changelog links can recur for distinct release
 or revision identifiers. See [Rex opportunities](docs/rex-opportunities.md).
 
